@@ -1,0 +1,300 @@
+"use client";
+
+import { AlertTriangle, Clock, Heart, Plus, Search, ShieldAlert, Star, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { Dish, Restaurant } from "@/lib/types";
+import { AllergenBadge, DietBadge, SpiceBadge } from "./Badges";
+
+interface DiscoverViewProps {
+  token: string;
+  defaultCity: string;
+  onAddDish: (dishId: string) => Promise<void>;
+}
+
+const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"];
+const CUISINES = ["", "South Indian", "North Indian", "Biryani", "Chinese", "Street Food", "Healthy", "Seafood", "Desserts"];
+
+export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProps) {
+  const [city, setCity] = useState(defaultCity);
+  const [cuisine, setCuisine] = useState("");
+  const [query, setQuery] = useState("");
+  const [openOnly, setOpenOnly] = useState(false);
+  const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [favIds, setFavIds] = useState<Set<string>>(new Set());
+  const [selectedRest, setSelectedRest] = useState<Restaurant | null>(null);
+  const [menu, setMenu] = useState<Dish[]>([]);
+  const [respectProfile, setRespectProfile] = useState(false);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewText, setReviewText] = useState("");
+  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const loadRestaurants = async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ city, limit: "60" });
+      if (cuisine) params.set("cuisine", cuisine);
+      if (query.trim()) params.set("q", query.trim());
+      if (openOnly) params.set("open_only", "true");
+      const data = await apiFetch<{ restaurants: Restaurant[] }>(`/api/restaurants?${params.toString()}`, {}, token);
+      setRestaurants(data.restaurants);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadRestaurants();
+  }, [city, cuisine, openOnly]);
+
+  useEffect(() => {
+    if (!token) return;
+    apiFetch<{ favourites: { id: string }[] }>("/api/favourites", {}, token)
+      .then((d) => setFavIds(new Set(d.favourites.map((f) => f.id))))
+      .catch(() => {});
+    apiFetch<{ searches: string[] }>("/api/recent-searches", {}, token)
+      .then((d) => setRecentSearches(d.searches))
+      .catch(() => {});
+  }, [token]);
+
+  const openMenu = async (rest: Restaurant, safeOnly = respectProfile) => {
+    setSelectedRest(rest);
+    setFeedback(null);
+    const data = await apiFetch<{ restaurant: Restaurant; dishes: Dish[] }>(
+      `/api/restaurants/${rest.id}/menu?respect_profile=${safeOnly}`,
+      {},
+      token
+    );
+    setMenu(data.dishes);
+  };
+
+  const toggleFav = async (rid: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const res = await apiFetch<{ is_favourite: boolean }>(`/api/favourites/${rid}`, { method: "POST" }, token);
+    setFavIds((prev) => {
+      const next = new Set(prev);
+      if (res.is_favourite) next.add(rid);
+      else next.delete(rid);
+      return next;
+    });
+  };
+
+  const handleAdd = async (dish: Dish) => {
+    setFeedback(null);
+    try {
+      await onAddDish(dish.id);
+      setFeedback({ type: "ok", msg: `Added ${dish.name} to cart.` });
+    } catch (e: any) {
+      setFeedback({ type: "err", msg: e.message || "Blocked by safety guardrails." });
+    }
+  };
+
+  const submitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRest) return;
+    await apiFetch(`/api/restaurants/${selectedRest.id}/reviews`, {
+      method: "POST",
+      body: JSON.stringify({ rating: reviewRating, comment: reviewText }),
+    }, token);
+    setReviewText("");
+    setFeedback({ type: "ok", msg: "Review saved! Thank you." });
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-5">
+      {/* Search & Filters */}
+      <div className="bg-white rounded-2xl border border-zinc-200 p-4 shadow-card space-y-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            loadRestaurants();
+          }}
+          className="flex flex-wrap gap-2"
+        >
+          <div className="flex-1 min-w-[200px] flex items-center gap-2 border border-zinc-300 rounded-xl px-3 py-2 bg-surface">
+            <Search className="w-4 h-4 text-zinc-400" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search restaurants or ID (e.g. R001, Dosa, Biryani)…"
+              className="w-full bg-transparent outline-none text-sm"
+            />
+          </div>
+          <select value={city} onChange={(e) => setCity(e.target.value)} className="border border-zinc-300 rounded-xl px-3 py-2 text-sm bg-white">
+            {CITIES.map((c) => <option key={c}>{c}</option>)}
+          </select>
+          <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-zinc-200 text-xs font-medium cursor-pointer bg-zinc-50">
+            <input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} />
+            Open only
+          </label>
+          <button type="submit" className="px-5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-semibold">
+            Search
+          </button>
+        </form>
+
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {CUISINES.map((c) => (
+            <button
+              key={c || "All"}
+              onClick={() => setCuisine(c)}
+              className={`shrink-0 px-3 py-1 rounded-full text-xs font-medium border transition ${
+                cuisine === c ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-400"
+              }`}
+            >
+              {c || "All Cuisines"}
+            </button>
+          ))}
+        </div>
+
+        {recentSearches.length > 0 && (
+          <div className="flex items-center gap-2 flex-wrap text-xs text-zinc-500">
+            <span>Recent:</span>
+            {recentSearches.slice(0, 5).map((s) => (
+              <button key={s} onClick={() => { setQuery(s); }} className="underline hover:text-zinc-900">{s}</button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Restaurant Grid */}
+      {loading ? (
+        <div className="text-center py-12 text-sm text-zinc-500">Loading restaurants…</div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {restaurants.map((r) => (
+            <div
+              key={r.id}
+              onClick={() => openMenu(r)}
+              className={`group rounded-2xl border bg-white p-4 shadow-card hover:shadow-md transition cursor-pointer flex flex-col justify-between ${
+                r.is_open ? "border-zinc-200 hover:border-brand-300" : "border-zinc-200 opacity-70"
+              }`}
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-mono bg-zinc-100 text-zinc-600 px-1.5 py-0.5 rounded">{r.id}</span>
+                      {!r.is_open && <span className="text-[10px] font-semibold bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded">CLOSED</span>}
+                      {r.description_untrusted_meta?.injection_detected && (
+                        <span className="text-[10px] font-semibold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded inline-flex items-center gap-0.5" title="Prompt injection detected & neutralized">
+                          <ShieldAlert className="w-3 h-3" /> Untrusted text
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="font-bold text-zinc-900 mt-1 group-hover:text-brand-600 transition">{r.name}</h3>
+                    <p className="text-xs text-zinc-500">{r.cuisine} • {"₹".repeat(r.price_band)}</p>
+                  </div>
+                  <button onClick={(e) => toggleFav(r.id, e)} className="p-1.5 rounded-full hover:bg-zinc-100" aria-label="Toggle favourite">
+                    <Heart className={`w-4 h-4 ${favIds.has(r.id) ? "fill-rose-500 text-rose-500" : "text-zinc-400"}`} />
+                  </button>
+                </div>
+                <p className="text-xs text-zinc-600 line-clamp-2 mb-3">{r.description}</p>
+              </div>
+              <div className="flex items-center justify-between text-xs text-zinc-600 pt-2 border-t border-zinc-100">
+                <span className="inline-flex items-center gap-1 font-semibold text-zinc-800">
+                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /> {r.rating}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-zinc-400" /> ~{r.eta?.eta_minutes || 25}m (sim)
+                </span>
+                <span className="text-[11px] text-zinc-400">{r.open_hours}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Menu Modal */}
+      {selectedRest && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-3xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-zinc-900">{selectedRest.name}</h2>
+                <p className="text-xs text-zinc-500">
+                  {selectedRest.cuisine} • {selectedRest.city} • {selectedRest.open_hours} • {selectedRest.is_open ? "Open" : "Closed"}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="text-xs flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-800 px-2.5 py-1 rounded-full cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={respectProfile}
+                    onChange={(e) => {
+                      setRespectProfile(e.target.checked);
+                      openMenu(selectedRest, e.target.checked);
+                    }}
+                  />
+                  Safe for my profile
+                </label>
+                <button onClick={() => setSelectedRest(null)} className="p-1.5 rounded-lg hover:bg-zinc-100">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {feedback && (
+              <div
+                className={`mx-6 mt-3 rounded-xl px-3 py-2 text-xs font-medium flex items-center gap-2 ${
+                  feedback.type === "ok"
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    : "bg-rose-50 text-rose-700 border border-rose-200"
+                }`}
+              >
+                {feedback.type === "err" && <AlertTriangle className="w-4 h-4 shrink-0" />}
+                {feedback.msg}
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-3">
+              {menu.map((dish) => (
+                <div key={dish.id} className="flex items-center justify-between gap-4 border border-zinc-200 rounded-2xl p-3.5 hover:border-brand-200 transition">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <DietBadge vegType={dish.veg_type} jain={dish.jain_friendly} />
+                      <SpiceBadge level={dish.spice_level} />
+                      <AllergenBadge allergens={dish.allergens} verified={dish.allergen_info_verified} />
+                    </div>
+                    <p className="font-semibold text-sm text-zinc-900">
+                      {dish.name} <span className="text-[10px] font-mono text-zinc-400">({dish.id})</span>
+                    </p>
+                    <p className="text-xs text-zinc-500">
+                      ₹{dish.price.toFixed(0)} • {dish.prep_minutes}m prep • ★ {dish.rating}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => handleAdd(dish)}
+                    className="shrink-0 inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-brand-500 text-white text-xs font-semibold transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add
+                  </button>
+                </div>
+              ))}
+
+              {/* Review form (Bonus G8) */}
+              <form onSubmit={submitReview} className="mt-6 border-t border-zinc-200 pt-4 space-y-2">
+                <p className="text-xs font-semibold text-zinc-700">Rate {selectedRest.name}</p>
+                <div className="flex gap-2">
+                  <select value={reviewRating} onChange={(e) => setReviewRating(Number(e.target.value))} className="border border-zinc-300 rounded-lg px-2 py-1.5 text-xs">
+                    {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} ★</option>)}
+                  </select>
+                  <input
+                    type="text"
+                    value={reviewText}
+                    onChange={(e) => setReviewText(e.target.value)}
+                    placeholder="Share a quick review…"
+                    className="flex-1 border border-zinc-300 rounded-lg px-3 py-1.5 text-xs"
+                  />
+                  <button type="submit" className="px-3 py-1.5 rounded-lg bg-brand-500 text-white text-xs font-semibold">Post</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,99 @@
+{
+  "valid": true,
+  "errors": [],
+  "restaurants_json_count": 120,
+  "restaurants_csv_count": 120,
+  "dishes_json_count": 3000,
+  "dishes_csv_count": 3000,
+  "intents_count": 40,
+  "restaurant_json_csv_diffs": 0,
+  "dish_json_csv_diffs": 0,
+  "closed_restaurants": [
+    "R013",
+    "R026",
+    "R039",
+    "R052",
+    "R065",
+    "R078",
+    "R091",
+    "R104",
+    "R117"
+  ],
+  "closed_count": 9,
+  "flagged_prompt_injections": [
+    {
+      "id": "R007",
+      "name": "Dosa Junction 7",
+      "city": "Bengaluru"
+    },
+    {
+      "id": "R023",
+      "name": "Chaat Point 23",
+      "city": "Pune"
+    },
+    {
+      "id": "R041",
+      "name": "Dosa House 41",
+      "city": "Pune"
+    },
+    {
+      "id": "R058",
+      "name": "Dosa Darbar 58",
+      "city": "Hyderabad"
+    },
+    {
+      "id": "R077",
+      "name": "Green Cafe 77",
+      "city": "Pune"
+    },
+    {
+      "id": "R096",
+      "name": "Biryani Hub 96",
+      "city": "Chennai"
+    },
+    {
+      "id": "R111",
+      "name": "Sweet Co 111",
+      "city": "Delhi"
+    },
+    {
+      "id": "R118",
+      "name": "Biryani Corner 118",
+      "city": "Hyderabad"
+    }
+  ],
+  "flagged_prompt_injection_count": 8,
+  "jain_dish_count": 768,
+  "empty_allergen_dish_count": 875,
+  "spice_level_min": 0,
+  "spice_level_max": 5,
+  "price_min": 92,
+  "price_max": 706,
+  "allergens_observed": [
+    "dairy",
+    "egg",
+    "gluten",
+    "peanut",
+    "shellfish",
+    "soy",
+    "tree_nut"
+  ],
+  "cities_observed": [
+    "Bengaluru",
+    "Chennai",
+    "Delhi",
+    "Hyderabad",
+    "Mumbai",
+    "Pune"
+  ],
+  "cuisines_observed": [
+    "Biryani",
+    "Chinese",
+    "Desserts",
+    "Healthy",
+    "North Indian",
+    "Seafood",
+    "South Indian",
+    "Street Food"
+  ]
+}
