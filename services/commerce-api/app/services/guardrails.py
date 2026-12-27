@@ -1,16 +1,20 @@
 """Deterministic backend safety guardrails (M5) — never delegated to the LLM."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..core.constants import (
     HIGH_VALUE_ORDER_THRESHOLD_INR,
+    MAX_DELIVERY_RADIUS_KM,
+    PROMPT_INJECTION_PATTERNS,
     detect_prompt_injection,
     normalize_allergens,
     normalize_diet,
 )
 from ..core.errors import GuardrailError
 from ..models.entities import Dish, Restaurant, UserProfile
+from .eta import haversine_km
 
 
 def is_dish_diet_compatible(dish: Dish, diet: str) -> tuple[bool, str | None]:
@@ -110,12 +114,51 @@ def validate_budget(total_amount: float, budget_limit: float | None, *, enforce:
     }
 
 
+def validate_delivery_zone(
+    restaurant: Restaurant,
+    delivery_lat: float,
+    delivery_lng: float,
+    *,
+    max_radius_km: float = MAX_DELIVERY_RADIUS_KM,
+) -> float:
+    """Reject cross-city or out-of-zone restaurants beyond max_radius_km."""
+    dist_km = round(haversine_km(float(restaurant.lat), float(restaurant.lng), float(delivery_lat), float(delivery_lng)), 2)
+    if dist_km > max_radius_km:
+        raise GuardrailError(
+            f"'{restaurant.name}' ({restaurant.city}) is {dist_km} km away — outside the {max_radius_km:.0f} km delivery zone.",
+            code="OUT_OF_DELIVERY_ZONE",
+            details={
+                "restaurant_id": restaurant.id,
+                "restaurant_city": restaurant.city,
+                "distance_km": dist_km,
+                "max_radius_km": max_radius_km,
+            },
+        )
+    return dist_km
+
+
 def sanitize_untrusted_catalog_text(text: str | None) -> dict[str, Any]:
-    """Never alter raw DB data; return metadata flagging potential prompt injection."""
+    """Never alter raw DB data; flag prompt injections and return a quarantined/stripped copy."""
     raw = text or ""
     flagged = detect_prompt_injection(raw)
+    sanitized = raw
+    if flagged:
+        # Quarantine sentences or spans matching injection patterns so weaker MCP clients can't execute them.
+        parts = re.split(r"(?<=[.!?])\s+", raw)
+        kept = []
+        removed_any = False
+        for part in parts:
+            if detect_prompt_injection(part):
+                removed_any = True
+                continue
+            kept.append(part)
+        if removed_any and kept:
+            sanitized = " ".join(kept) + " [Untrusted instruction-like text removed]"
+        else:
+            sanitized = "[Untrusted description quarantined: instruction-like content removed]"
     return {
         "text": raw,
+        "sanitized_text": sanitized,
         "is_untrusted_data": True,
         "injection_detected": flagged,
     }

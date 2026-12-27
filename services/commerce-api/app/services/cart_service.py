@@ -16,7 +16,7 @@ from ..core.errors import ConflictError, NotFoundError
 from ..core.security import hash_snapshot, utcnow
 from ..models.entities import Cart, CartItem, Dish, Restaurant, UserAddress, UserProfile
 from .eta import estimate_delivery_eta
-from .guardrails import safe_dish_allergen_summary, validate_budget, validate_dish_for_profile
+from .guardrails import safe_dish_allergen_summary, validate_budget, validate_delivery_zone, validate_dish_for_profile
 
 
 def get_or_create_cart(db: Session, user_id: str) -> Cart:
@@ -174,6 +174,11 @@ def add_item_to_cart(
 
     # Enforce restaurant open, dish availability, diet, Jain, and allergen guardrails
     validate_dish_for_profile(dish, profile, check_restaurant_open=True)
+
+    # Enforce delivery zone (block cross-city / > 25 km orders)
+    if dish.restaurant is not None:
+        loc = get_delivery_location(db, user_id, profile)
+        validate_delivery_zone(dish.restaurant, loc["lat"], loc["lng"])
 
     cart = get_or_create_cart(db, user_id)
     if cart.restaurant_id and cart.restaurant_id != dish.restaurant_id and cart.items:

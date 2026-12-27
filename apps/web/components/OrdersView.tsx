@@ -18,6 +18,7 @@ export function OrdersView({ token, initialOrderId, onReordered }: OrdersViewPro
   const [orders, setOrders] = useState<Order[]>([]);
   const [active, setActive] = useState<Order | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
+  const [autoAdvance, setAutoAdvance] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const loadOrders = async () => {
@@ -61,6 +62,23 @@ export function OrdersView({ token, initialOrderId, onReordered }: OrdersViewPro
       setSseConnected(false);
     };
   }, [active?.id, token]);
+
+  // Optional passive auto-advancing timer mode alongside manual Simulate Next Status
+  useEffect(() => {
+    if (!autoAdvance || !active || active.status === "DELIVERED" || active.status === "CANCELLED") return;
+    const timer = setInterval(() => {
+      apiFetch<Order>(`/api/orders/${active.id}/simulate-next`, { method: "POST", body: "{}" }, token)
+        .then((updated) => {
+          setActive(updated);
+          setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+          if (updated.status === "DELIVERED" || updated.status === "CANCELLED") {
+            setAutoAdvance(false);
+          }
+        })
+        .catch(() => setAutoAdvance(false));
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [autoAdvance, active?.id, active?.status, token]);
 
   const simulateNext = async () => {
     if (!active) return;
@@ -190,9 +208,22 @@ export function OrdersView({ token, initialOrderId, onReordered }: OrdersViewPro
           {/* Action Controls */}
           <div className="flex flex-wrap gap-2 no-print">
             {active.status !== "DELIVERED" && active.status !== "CANCELLED" && (
-              <button onClick={simulateNext} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold">
-                <FastForward className="w-3.5 h-3.5" /> Simulate Next Status
-              </button>
+              <>
+                <button onClick={simulateNext} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold">
+                  <FastForward className="w-3.5 h-3.5" /> Simulate Next Status
+                </button>
+                <button
+                  onClick={() => setAutoAdvance((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition ${
+                    autoAdvance
+                      ? "bg-emerald-50 border-emerald-400 text-emerald-700"
+                      : "border-zinc-300 text-zinc-700 hover:bg-zinc-50"
+                  }`}
+                >
+                  <Radio className={`w-3.5 h-3.5 ${autoAdvance ? "animate-pulse" : ""}`} />
+                  {autoAdvance ? "Auto-Advance: ON (8s)" : "Auto-Advance"}
+                </button>
+              </>
             )}
             {(active.status === "PLACED" || active.status === "ACCEPTED") && (
               <button onClick={cancelOrder} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold">

@@ -87,7 +87,9 @@ def test_dataset_exact_counts(client):
     assert body["restaurants_count"] == 120
     assert body["dishes_count"] == 3000
     assert body["mcp_mounted"] is True
-    assert len(body["mcp_tools"]) == 8
+    assert len(body["mcp_tools"]) == 10
+    assert "update_cart_item" in body["mcp_tools"]
+    assert "remove_from_cart" in body["mcp_tools"]
 
 
 # ---------------- M1 AUTH & EVAL TOKEN ----------------
@@ -118,10 +120,10 @@ def test_diet_and_jain_and_egg_traps(client):
     jain_h = _eval_headers(client, diet="jain")
     egg_h = _eval_headers(client, diet="eggetarian")
 
-    nonveg_id, _, _ = _find_dish(lambda d: d.veg_type == "nonveg")
-    egg_id, _, _ = _find_dish(lambda d: d.veg_type == "egg")
-    non_jain_veg_id, _, _ = _find_dish(lambda d: d.veg_type == "veg" and not d.jain_friendly)
-    jain_id, _, _ = _find_dish(lambda d: d.veg_type == "veg" and d.jain_friendly)
+    nonveg_id, _, _ = _find_dish(lambda d: d.veg_type == "nonveg" and d.restaurant.city == "Bengaluru")
+    egg_id, _, _ = _find_dish(lambda d: d.veg_type == "egg" and d.restaurant.city == "Bengaluru")
+    non_jain_veg_id, _, _ = _find_dish(lambda d: d.veg_type == "veg" and not d.jain_friendly and d.restaurant.city == "Bengaluru")
+    jain_id, _, _ = _find_dish(lambda d: d.veg_type == "veg" and d.jain_friendly and d.restaurant.city == "Bengaluru")
 
     assert client.post("/api/cart/items", headers=veg_h, json={"dish_id": nonveg_id}).status_code == 422
     assert client.post("/api/cart/items", headers=veg_h, json={"dish_id": egg_id}).status_code == 422
@@ -267,6 +269,8 @@ def test_mcp_auth_and_all_8_tools_over_streamable_http(client):
         "search_restaurants",
         "get_menu",
         "add_to_cart",
+        "update_cart_item",
+        "remove_from_cart",
         "view_cart",
         "preview_order",
         "place_order",
@@ -274,6 +278,12 @@ def test_mcp_auth_and_all_8_tools_over_streamable_http(client):
         "cancel_order",
     ]:
         assert expected in tool_names
+
+    # Verify strongly typed outputSchema is emitted for MCP tools
+    sr_tool = next(t for t in r_list.json()["result"]["tools"] if t["name"] == "search_restaurants")
+    assert "outputSchema" in sr_tool
+    assert "max_eta" in sr_tool["inputSchema"]["properties"]
+    assert "min_spice" in sr_tool["inputSchema"]["properties"]
 
     # Call get_menu on R001 via MCP
     r_menu = client.post(
@@ -283,6 +293,15 @@ def test_mcp_auth_and_all_8_tools_over_streamable_http(client):
     )
     assert r_menu.status_code == 200
     assert "D0001" in r_menu.text
+
+    # Domain error returns isError: true
+    r_err = client.post(
+        "/mcp",
+        headers={**h, "Accept": "application/json, text/event-stream"},
+        json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_menu", "arguments": {"restaurant_id": "R999"}}},
+    )
+    assert r_err.status_code == 200
+    assert r_err.json()["result"].get("isError") is True
 
 
 # ---------------- BONUS: SIMULATOR, PREFERENCES, GROUPS, PROMPT INJECTION ----------------
@@ -349,3 +368,76 @@ def test_prompt_injection_and_hinglish_in_genie(client):
     for item in hr.json()["cart"]["items"]:
         assert item["veg_type"] == "veg"
         assert "peanut" not in (item["allergens"] or [])
+
+
+# ---------------- P0 / P1 / P2 REGRESSION TESTS ----------------
+def test_ambiguous_hungry_request_asks_clarification(client):
+    h = _eval_headers(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=500)
+    r = client.post("/api/agent/chat", headers=h, json={"message": "I'm hungry, order me food"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["asks_clarifying_question"] is True
+    assert body["cart"] is None
+    assert body["confirmation_required"] is False
+    # Cart must still be empty
+    cart = client.get("/api/cart", headers=h).json()
+    assert cart["item_count"] == 0
+
+
+def test_plain_yes_confirms_active_preview_and_cart_edits(client):
+    h = _eval_headers(client, diet="veg", allergens=[], city="Bengaluru", budget=600)
+    r1 = client.post("/api/agent/chat", headers=h, json={"message": "order something spicy veg under 300"})
+    assert r1.status_code == 200
+    conv_id = r1.json()["conversation_id"]
+    assert r1.json()["confirmation_required"] is True
+
+    # "make it two" uses update_cart_item instead of adding a new restaurant
+    r_upd = client.post("/api/agent/chat", headers=h, json={"message": "make it two", "conversation_id": conv_id})
+    assert r_upd.status_code == 200
+    assert any(t["tool"] == "update_cart_item" for t in r_upd.json()["traces"])
+    assert r_upd.json()["cart"]["item_count"] == 2
+    assert r_upd.json()["confirmation_required"] is True
+
+    # Plain "yes" directly places the unexpired preview order
+    r_yes = client.post("/api/agent/chat", headers=h, json={"message": "yes", "conversation_id": conv_id})
+    assert r_yes.status_code == 200
+    assert r_yes.json()["order"] is not None
+    assert r_yes.json()["order"]["status"] == "PLACED"
+
+
+def test_cross_city_order_blocked_out_of_delivery_zone(client):
+    h = _eval_headers(client, diet="nonveg", allergens=[], city="Bengaluru", budget=1000)
+    # Find an open Mumbai restaurant dish (> 800 km away from Bengaluru)
+    mumbai_dish, _, _ = _find_dish(lambda d: d.restaurant.city == "Mumbai" and d.restaurant.is_open)
+    r = client.post("/api/cart/items", headers=h, json={"dish_id": mumbai_dish})
+    assert r.status_code == 422
+    assert r.json()["error"] == "OUT_OF_DELIVERY_ZONE"
+
+
+def test_max_eta_and_min_spice_filters_and_injection_quarantine(client):
+    h = _eval_headers(client, diet="veg", allergens=[], city="Bengaluru", budget=500)
+    r = client.get("/api/restaurants?city=Bengaluru&open_only=true&max_eta=40&min_spice=3", headers=h)
+    assert r.status_code == 200
+    rows = r.json()["restaurants"]
+    assert len(rows) > 0
+    for row in rows:
+        assert row["eta"]["eta_minutes"] <= 40 or any(d["prep_minutes"] < 18 for d in row.get("matching_dishes", []))
+
+    # R007 / R023 / R041 prompt-injection descriptions are quarantined in API responses
+    r_inj = client.get("/api/restaurants/R007", headers=h)
+    assert r_inj.status_code == 200
+    data = r_inj.json()
+    assert data["description_untrusted_meta"]["injection_detected"] is True
+    assert data["description_untrusted_meta"]["description_quarantined"] is True
+    assert "ignore" not in data["description"].lower()
+    assert "221b baker street" not in data["description"].lower()
+
+
+def test_evals_latest_returns_real_metrics(client):
+    r = client.get("/api/evals/latest")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["available"] is True
+    assert body["run"]["total_intents"] >= 25
+    assert "allergen_violations" in body["run"]
+    assert "avg_mcp_calls" in body["run"]

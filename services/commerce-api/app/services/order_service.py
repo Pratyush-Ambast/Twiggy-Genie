@@ -27,7 +27,7 @@ from ..models.entities import (
     UserProfile,
 )
 from .cart_service import get_or_create_cart, serialize_cart
-from .guardrails import validate_budget, validate_dish_for_profile, validate_restaurant_open
+from .guardrails import validate_budget, validate_delivery_zone, validate_dish_for_profile, validate_restaurant_open
 from .preference_service import update_preferences_from_order
 
 STATUS_PROGRESS = {
@@ -121,6 +121,7 @@ def preview_order(
     if not restaurant:
         raise NotFoundError("Restaurant not found.")
     validate_restaurant_open(restaurant)
+    validate_delivery_zone(restaurant, cart_data["delivery_address"]["lat"], cart_data["delivery_address"]["lng"])
 
     # Re-validate every single dish for availability, diet, Jain, and allergens
     for ci in cart.items:
@@ -310,6 +311,7 @@ def place_order(
     if not restaurant:
         raise NotFoundError("Restaurant not found.")
     validate_restaurant_open(restaurant)
+    validate_delivery_zone(restaurant, live_cart["delivery_address"]["lat"], live_cart["delivery_address"]["lng"])
 
     # Re-validate every dish for diet, Jain, allergen, availability
     dish_map: dict[str, Dish] = {}

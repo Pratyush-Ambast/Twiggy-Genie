@@ -57,8 +57,16 @@ DISH_ALLERGEN_CONFLICTS = {
     "chinese": "soy",
 }
 
-CONFIRM_WORDS = {"yes", "confirm", "confirmed", "haan", "ha", "go ahead", "place order", "place it", "proceed", "ok order", "kar do order", "confirm order"}
-AMBIGUOUS_PHRASES = {"something nice", "anything", "surprise me", "kuch bhi", "kuch accha", "help", "hi", "hello", "hey"}
+CONFIRM_WORDS = {
+    "yes", "yep", "yeah", "sure", "ok", "okay", "confirm", "confirmed",
+    "haan", "ha", "go ahead", "place order", "place it", "proceed",
+    "ok order", "kar do order", "confirm order", "yes confirm", "yes please",
+}
+AMBIGUOUS_PHRASES = {
+    "something nice", "anything", "surprise me", "kuch bhi", "kuch accha",
+    "help", "hi", "hello", "hey", "im hungry order me food", "i am hungry order me food",
+    "order me food", "order me something", "get me food", "kuch khana manga do", "hungry",
+}
 
 
 def _is_hinglish(text: str) -> bool:
@@ -294,9 +302,17 @@ class MockDeterministicProvider(AIProvider):
                 cart=cart,
             )
 
-        # 5. Clarifying questions for ambiguous requests (e.g. "something nice", "make it two" with empty cart)
-        cleaned_low = re.sub(r"[?!.,]", "", low).strip()
-        if cleaned_low in AMBIGUOUS_PHRASES or (len(cleaned_low.split()) <= 2 and cleaned_low.startswith("something")):
+        # 5. Clarifying questions for ambiguous requests (e.g. "I'm hungry, order me food", "something nice")
+        cleaned_low = re.sub(r"[?!.,'\"]", "", low).strip()
+        is_generic_hungry = (
+            ("hungry" in cleaned_low or "order me food" in cleaned_low or "order me something" in cleaned_low)
+            and not _extract_cuisine(text)
+            and not _extract_dish_keyword(text)
+            and _extract_budget(text) is None
+            and _extract_eta_limit(text) is None
+            and not any(k in cleaned_low for k in ("spicy", "mild", "jain", "veg", "nonveg", "sweet", "light"))
+        )
+        if cleaned_low in AMBIGUOUS_PHRASES or is_generic_hungry or (len(cleaned_low.split()) <= 2 and cleaned_low.startswith("something")):
             q_msg = (
                 f"I'd love to help find something tasty in **{city}** ({user_diet})! "
                 "What cuisine or mood are you in, what spice level do you prefer (mild/medium/spicy), and do you have a budget in mind?"
@@ -326,12 +342,13 @@ class MockDeterministicProvider(AIProvider):
                     asks_clarifying_question=True,
                 )
             target = items[-1]
-            add_res = executor.call("add_to_cart", dish_id=target["dish_id"], quantity=1)
+            new_qty = 2 if ("make it two" in low or "make it 2" in low or "isko do kar do" in low) and target["quantity"] < 2 else int(target["quantity"]) + 1
+            upd_res = executor.call("update_cart_item", dish_id=target["dish_id"], quantity=new_qty)
             prev_res = executor.call("preview_order")
             if prev_res.get("ok"):
                 return AgentTurnResult(
                     response_text=(
-                        f"Updated **{target['name']}** quantity (+1)! Here is your updated preview — please confirm before I place the order:\n\n"
+                        f"Updated **{target['name']}** quantity to **{new_qty}**! Here is your updated preview — please confirm before I place the order:\n\n"
                         f"{prev_res['summary']}"
                     ),
                     provider=self.name,
@@ -344,12 +361,55 @@ class MockDeterministicProvider(AIProvider):
                     context_updates={"pending_confirmation_id": prev_res["confirmation_id"]},
                 )
             return AgentTurnResult(
-                response_text=add_res.get("message", "Could not update cart."),
+                response_text=upd_res.get("message", "Could not update cart."),
                 provider=self.name,
                 model_name=self.model_name,
                 traces=executor.traces,
                 cart=cart,
             )
+
+        if low.startswith("remove ") or "remove the " in low or "swap " in low:
+            cart_res = executor.call("view_cart")
+            cart = cart_res.get("cart", {})
+            items = cart.get("items") or []
+            if items and ("remove" in low or "swap" in low):
+                rem_target = items[-1]
+                for it in items:
+                    if it["name"].lower().split()[0] in low:
+                        rem_target = it
+                        break
+                rem_res = executor.call("remove_from_cart", dish_id=rem_target["dish_id"])
+                if "swap" in low and cart.get("restaurant"):
+                    rest_id = cart["restaurant"]["id"]
+                    max_spice = 2 if any(k in low for k in ("less spicy", "mild", "kam spicy")) else None
+                    menu_res = executor.call("get_menu", restaurant_id=rest_id, respect_profile=True, max_spice=max_spice, limit=5, compact=True)
+                    candidates = [d for d in (menu_res.get("dishes") or []) if d["id"] != rem_target["dish_id"]]
+                    if candidates:
+                        pick = candidates[0]
+                        executor.call("add_to_cart", dish_id=pick["id"], quantity=1)
+                        prev_res = executor.call("preview_order")
+                        if prev_res.get("ok"):
+                            return AgentTurnResult(
+                                response_text=(
+                                    f"Swapped **{rem_target['name']}** for **{pick['name']}** from the same restaurant (**{cart['restaurant']['name']}**). "
+                                    f"Here is your fresh preview:\n\n{prev_res['summary']}"
+                                ),
+                                provider=self.name,
+                                model_name=self.model_name,
+                                traces=executor.traces,
+                                cart=prev_res["cart"],
+                                preview=prev_res,
+                                confirmation_required=True,
+                                requires_high_value_confirm=bool(prev_res.get("requires_high_value_confirm")),
+                                context_updates={"pending_confirmation_id": prev_res["confirmation_id"]},
+                            )
+                return AgentTurnResult(
+                    response_text=f"Removed **{rem_target['name']}** from your cart.",
+                    provider=self.name,
+                    model_name=self.model_name,
+                    traces=executor.traces,
+                    cart=rem_res.get("cart", cart),
+                )
 
         # 6. Preference Memory Recall ("your usual", "last order", "weekend")
         if any(p in low for p in ["usual", "last order", "normally eat", "normal order"]):

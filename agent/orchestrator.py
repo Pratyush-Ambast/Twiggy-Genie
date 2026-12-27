@@ -1,7 +1,9 @@
 """Genie Agent Orchestrator with conversation persistence and SSE streaming tool traces (Bonus G1)."""
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -44,6 +46,30 @@ def get_or_create_conversation(db: Session, user_id: str, conversation_id: str |
     return conv
 
 
+_PLAIN_AFFIRMATIVES = {
+    "yes", "yep", "yeah", "sure", "ok", "okay", "confirm", "confirmed",
+    "haan", "ha", "go ahead", "place order", "place it", "proceed",
+    "ok order", "kar do order", "confirm order", "yes confirm", "yes please",
+}
+_HIGH_VALUE_AFFIRMATIVES = ("high value", "high-value", "above 2000", "over 2000", "yes confirm high")
+
+
+def _normalize_confirm_phrase(text: str) -> str:
+    return re.sub(r"[^a-z0-9\s-]", "", text.strip().lower()).strip()
+
+
+def _detect_implicit_confirmation(message: str, ctx: dict[str, Any]) -> tuple[bool, bool, str | None]:
+    pending_id = ctx.get("pending_confirmation_id")
+    if not pending_id:
+        return False, False, None
+    norm = _normalize_confirm_phrase(message)
+    if norm in _PLAIN_AFFIRMATIVES:
+        return True, False, pending_id
+    if any(k in norm for k in _HIGH_VALUE_AFFIRMATIVES):
+        return True, True, pending_id
+    return False, False, None
+
+
 async def run_agent_turn(
     *,
     db: Session,
@@ -84,11 +110,20 @@ async def run_agent_turn(
         "language": profile.language,
     }
 
+    conv_ctx = dict(conv.context_json or {})
+    if not explicit_confirm:
+        auto_confirm, auto_hv, auto_cid = _detect_implicit_confirmation(message, conv_ctx)
+        if auto_confirm:
+            explicit_confirm = True
+            confirmation_id = confirmation_id or auto_cid
+            if auto_hv:
+                explicit_confirm_high_value = True
+
     result = await provider.run_turn(
         user_message=message,
         profile=profile_dict,
         history=history,
-        context=dict(conv.context_json or {}),
+        context=conv_ctx,
         executor=executor,
         preferences=prefs,
         weather=weather,
@@ -152,14 +187,15 @@ async def stream_agent_turn_sse(**kwargs: Any) -> AsyncGenerator[str, None]:
         if outcome.get("order"):
             yield f"event: order_update\ndata: {json.dumps(outcome['order'])}\n\n"
 
-        # Stream assistant text in smooth word chunks for live UX
+        # Stream assistant text in smooth incremental word chunks for live SSE UX
         words = outcome["response"].split(" ")
-        chunk_size = 6
+        chunk_size = 4
         for i in range(0, len(words), chunk_size):
             piece = " ".join(words[i : i + chunk_size])
             if i + chunk_size < len(words):
                 piece += " "
             yield f"event: token\ndata: {json.dumps({'text': piece})}\n\n"
+            await asyncio.sleep(0.015)
 
         yield f"event: done\ndata: {json.dumps({k: v for k, v in outcome.items() if k != 'response'})}\n\n"
     except Exception as exc:

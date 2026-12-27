@@ -20,6 +20,10 @@ export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProp
   const [cuisine, setCuisine] = useState("");
   const [query, setQuery] = useState("");
   const [openOnly, setOpenOnly] = useState(false);
+  const [vegOnly, setVegOnly] = useState(false);
+  const [maxPriceBand, setMaxPriceBand] = useState<string>("");
+  const [minRating, setMinRating] = useState<string>("");
+  const [maxEta, setMaxEta] = useState<string>("");
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [favIds, setFavIds] = useState<Set<string>>(new Set());
@@ -38,6 +42,10 @@ export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProp
       if (cuisine) params.set("cuisine", cuisine);
       if (query.trim()) params.set("q", query.trim());
       if (openOnly) params.set("open_only", "true");
+      if (vegOnly) params.set("veg_only", "true");
+      if (maxPriceBand) params.set("max_price_band", maxPriceBand);
+      if (minRating) params.set("min_rating", minRating);
+      if (maxEta) params.set("max_eta", maxEta);
       const data = await apiFetch<{ restaurants: Restaurant[] }>(`/api/restaurants?${params.toString()}`, {}, token);
       setRestaurants(data.restaurants);
     } finally {
@@ -47,7 +55,7 @@ export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProp
 
   useEffect(() => {
     loadRestaurants();
-  }, [city, cuisine, openOnly]);
+  }, [city, cuisine, openOnly, vegOnly, maxPriceBand, minRating, maxEta]);
 
   useEffect(() => {
     if (!token) return;
@@ -130,6 +138,30 @@ export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProp
             <input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} />
             Open only
           </label>
+          <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-emerald-200 text-xs font-medium cursor-pointer bg-emerald-50/70 text-emerald-800">
+            <input type="checkbox" checked={vegOnly} onChange={(e) => setVegOnly(e.target.checked)} />
+            Veg only
+          </label>
+          <select value={maxPriceBand} onChange={(e) => setMaxPriceBand(e.target.value)} className="border border-zinc-300 rounded-xl px-2.5 py-2 text-xs bg-white" aria-label="Max price band">
+            <option value="">Any price</option>
+            <option value="1">₹ Budget</option>
+            <option value="2">₹₹ Moderate</option>
+            <option value="3">₹₹₹ Premium</option>
+            <option value="4">₹₹₹₹ Fine</option>
+          </select>
+          <select value={minRating} onChange={(e) => setMinRating(e.target.value)} className="border border-zinc-300 rounded-xl px-2.5 py-2 text-xs bg-white" aria-label="Minimum rating">
+            <option value="">Any rating</option>
+            <option value="3.5">3.5★+</option>
+            <option value="4.0">4.0★+</option>
+            <option value="4.5">4.5★+</option>
+          </select>
+          <select value={maxEta} onChange={(e) => setMaxEta(e.target.value)} className="border border-zinc-300 rounded-xl px-2.5 py-2 text-xs bg-white" aria-label="Max delivery ETA">
+            <option value="">Any ETA</option>
+            <option value="25">≤ 25 min</option>
+            <option value="30">≤ 30 min</option>
+            <option value="40">≤ 40 min</option>
+            <option value="45">≤ 45 min</option>
+          </select>
           <button type="submit" className="px-5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-semibold">
             Search
           </button>
@@ -236,6 +268,13 @@ export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProp
               </div>
             </div>
 
+            {!selectedRest.is_open && (
+              <div className="mx-6 mt-3 rounded-xl px-3 py-2 text-xs font-semibold flex items-center gap-2 bg-rose-50 text-rose-700 border border-rose-200">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                Restaurant is closed ({selectedRest.open_hours}) — ordering is disabled.
+              </div>
+            )}
+
             {feedback && (
               <div
                 className={`mx-6 mt-3 rounded-xl px-3 py-2 text-xs font-medium flex items-center gap-2 ${
@@ -266,8 +305,10 @@ export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProp
                     </p>
                   </div>
                   <button
+                    disabled={!selectedRest.is_open}
+                    title={!selectedRest.is_open ? "Restaurant is closed" : `Add ${dish.name} to cart`}
                     onClick={() => handleAdd(dish)}
-                    className="shrink-0 inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-brand-500 text-white text-xs font-semibold transition"
+                    className="shrink-0 inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-brand-500 disabled:bg-zinc-200 disabled:text-zinc-500 disabled:cursor-not-allowed text-white text-xs font-semibold transition"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add
                   </button>

@@ -10,14 +10,16 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  SquarePen,
   Volume2,
   VolumeX,
   Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import { useVoiceOrdering } from "@/hooks/useVoice";
 import { CartState, ChatMessage, Order, OrderPreview, ToolTrace, UserState } from "@/lib/types";
-import { streamGenieChat } from "@/lib/api";
+import { apiFetch, streamGenieChat } from "@/lib/api";
 
 interface GenieChatViewProps {
   token: string;
@@ -143,19 +145,58 @@ function PreviewConfirmCard({
 }
 
 export function GenieChatView({ token, user, weather, timeLabel, onCartUpdate, onOrderPlaced, onTrackOrder }: GenieChatViewProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      content:
-        "Namaste! I'm **Genie**, your AI food ordering assistant powered by the exact same **Twiggy MCP tools** available to external AI clients.\n\n" +
-        "Tell me what you're craving in **English or Hinglish** — I'll strictly protect your diet, allergens, budget, and always show a preview before placing any order.",
-    },
-  ]);
+  const WELCOME_MSG: ChatMessage = {
+    id: "welcome",
+    role: "assistant",
+    content:
+      "Namaste! I'm **Genie**, your AI food ordering assistant powered by the exact same **Twiggy MCP tools** available to external AI clients.\n\n" +
+      "Tell me what you're craving in **English or Hinglish** — I'll strictly protect your diet, allergens, budget, and always show a preview before placing any order.",
+  };
+
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MSG]);
   const [input, setInput] = useState("");
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+
+  // Hydrate latest persisted conversation from backend on reload / session change
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await apiFetch<{ conversations: { id: string; title: string }[] }>("/api/agent/conversations", {}, token);
+        const latest = list.conversations?.[0];
+        if (!latest || cancelled) return;
+        const conv = await apiFetch<{
+          id: string;
+          messages: { id: string; role: "user" | "assistant"; content: string; metadata?: any }[];
+        }>(`/api/agent/conversations/${latest.id}`, {}, token);
+        if (!cancelled && conv.messages?.length) {
+          setConversationId(conv.id);
+          setMessages(
+            conv.messages.map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              traces: m.metadata?.traces || [],
+              provider: m.metadata?.provider,
+            }))
+          );
+        }
+      } catch {
+        // Keep welcome message when no prior conversation exists
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  const startNewChat = () => {
+    setConversationId(null);
+    setMessages([WELCOME_MSG]);
+  };
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -260,6 +301,14 @@ export function GenieChatView({ token, user, weather, timeLabel, onCartUpdate, o
               <span className="px-2 py-0.5 rounded-full bg-white border border-zinc-200 text-zinc-600">
                 {user.profile.city}
               </span>
+              <button
+                type="button"
+                onClick={startNewChat}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-zinc-200 hover:border-brand-300 text-zinc-600 hover:text-brand-600 transition"
+                title="Start a new chat"
+              >
+                <SquarePen className="w-3 h-3" /> New
+              </button>
             </div>
           )}
         </div>
@@ -277,9 +326,17 @@ export function GenieChatView({ token, user, weather, timeLabel, onCartUpdate, o
               }`}
             >
               {msg.role === "assistant" && msg.traces && msg.traces.length > 0 && <TraceBlock traces={msg.traces} />}
-              <div className="whitespace-pre-wrap leading-relaxed">
-                {msg.content || (msg.streaming ? "Thinking & checking safe MCP tools…" : "")}
-              </div>
+              {msg.role === "assistant" ? (
+                <div className="leading-relaxed space-y-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:bg-zinc-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded [&_code]:text-xs [&_strong]:font-semibold">
+                  {msg.content ? (
+                    <ReactMarkdown>{msg.content}</ReactMarkdown>
+                  ) : msg.streaming ? (
+                    <span>Thinking &amp; checking safe MCP tools…</span>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+              )}
               {msg.preview && (
                 <PreviewConfirmCard
                   preview={msg.preview}

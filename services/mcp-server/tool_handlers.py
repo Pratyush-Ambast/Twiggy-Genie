@@ -16,7 +16,7 @@ from app.api.deps import resolve_user_from_token  # noqa: E402
 from app.api.restaurants import get_menu_data, search_restaurants_data  # noqa: E402
 from app.core.database import SessionLocal  # noqa: E402
 from app.core.errors import DomainError  # noqa: E402
-from app.services.cart_service import add_item_to_cart, serialize_cart  # noqa: E402
+from app.services.cart_service import add_item_to_cart, remove_cart_item, serialize_cart, update_cart_item  # noqa: E402
 from app.services.order_service import cancel_order, place_order, preview_order, track_order  # noqa: E402
 
 
@@ -40,6 +40,8 @@ def mcp_search_restaurants(
     query: str | None = None,
     dish_query: str | None = None,
     max_dish_price: float | None = None,
+    min_spice: int | None = None,
+    max_eta: int | None = None,
     min_rating: float | None = None,
     max_price_band: int | None = None,
     open_only: bool = True,
@@ -56,6 +58,8 @@ def mcp_search_restaurants(
             query=query,
             dish_query=dish_query,
             max_dish_price=max_dish_price,
+            min_spice=min_spice,
+            max_eta=max_eta,
             min_rating=min_rating,
             max_price_band=max_price_band,
             open_only=open_only,
@@ -145,6 +149,41 @@ def mcp_add_to_cart(
         return {"ok": True, "tool": "add_to_cart", "cart": cart}
     except DomainError as exc:
         return {"ok": False, "tool": "add_to_cart", **exc.to_dict()}
+    finally:
+        if owns:
+            session.close()
+
+
+def mcp_update_cart_item(
+    token: str,
+    *,
+    dish_id: str,
+    quantity: int,
+    db: Session | None = None,
+) -> dict[str, Any]:
+    session, user, profile, owns = _with_auth(token, db)
+    try:
+        cart = update_cart_item(session, user.id, profile, dish_id=dish_id.upper(), quantity=quantity)
+        return {"ok": True, "tool": "update_cart_item", "cart": cart}
+    except DomainError as exc:
+        return {"ok": False, "tool": "update_cart_item", **exc.to_dict()}
+    finally:
+        if owns:
+            session.close()
+
+
+def mcp_remove_from_cart(
+    token: str,
+    *,
+    dish_id: str,
+    db: Session | None = None,
+) -> dict[str, Any]:
+    session, user, profile, owns = _with_auth(token, db)
+    try:
+        cart = remove_cart_item(session, user.id, profile, dish_id=dish_id.upper())
+        return {"ok": True, "tool": "remove_from_cart", "cart": cart}
+    except DomainError as exc:
+        return {"ok": False, "tool": "remove_from_cart", **exc.to_dict()}
     finally:
         if owns:
             session.close()
@@ -252,6 +291,8 @@ TOOL_REGISTRY = {
     "search_restaurants": mcp_search_restaurants,
     "get_menu": mcp_get_menu,
     "add_to_cart": mcp_add_to_cart,
+    "update_cart_item": mcp_update_cart_item,
+    "remove_from_cart": mcp_remove_from_cart,
     "view_cart": mcp_view_cart,
     "preview_order": mcp_preview_order,
     "place_order": mcp_place_order,

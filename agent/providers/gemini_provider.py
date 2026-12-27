@@ -41,9 +41,8 @@ def _build_tool_declarations():
             types.FunctionDeclaration(
                 name="search_restaurants",
                 description=(
-                    "Search open Twiggy restaurants. ALWAYS pass dish_query (e.g. 'chicken biryani', 'paneer biryani', "
-                    "'egg fried rice', 'gulab jamun') when the user requests a specific dish so matching profile-safe "
-                    "dishes are returned directly in one call without scanning menus."
+                    "Search open Twiggy restaurants. ALWAYS pass dish_query, min_spice, max_eta, and max_dish_price "
+                    "when specified so matching profile-safe dishes are returned directly in one call without scanning menus."
                 ),
                 parameters=types.Schema(
                     type=types.Type.OBJECT,
@@ -53,6 +52,8 @@ def _build_tool_declarations():
                         "query": types.Schema(type=types.Type.STRING),
                         "dish_query": types.Schema(type=types.Type.STRING),
                         "max_dish_price": types.Schema(type=types.Type.NUMBER),
+                        "min_spice": types.Schema(type=types.Type.INTEGER),
+                        "max_eta": types.Schema(type=types.Type.INTEGER),
                         "min_rating": types.Schema(type=types.Type.NUMBER),
                         "max_price_band": types.Schema(type=types.Type.INTEGER),
                         "open_only": types.Schema(type=types.Type.BOOLEAN),
@@ -82,13 +83,36 @@ def _build_tool_declarations():
             ),
             types.FunctionDeclaration(
                 name="add_to_cart",
-                description="Add a dish (e.g. D0001) to the user's cart with server-side safety guardrails.",
+                description="Add a dish (e.g. D0001) to the user's cart with server-side safety guardrails (never silently set replace_restaurant=true).",
                 parameters=types.Schema(
                     type=types.Type.OBJECT,
                     properties={
                         "dish_id": types.Schema(type=types.Type.STRING),
                         "quantity": types.Schema(type=types.Type.INTEGER),
                         "replace_restaurant": types.Schema(type=types.Type.BOOLEAN),
+                    },
+                    required=["dish_id"],
+                ),
+            ),
+            types.FunctionDeclaration(
+                name="update_cart_item",
+                description="Update the quantity of an existing cart item (e.g. 'make it two' -> set quantity=2; quantity=0 removes).",
+                parameters=types.Schema(
+                    type=types.Type.OBJECT,
+                    properties={
+                        "dish_id": types.Schema(type=types.Type.STRING),
+                        "quantity": types.Schema(type=types.Type.INTEGER),
+                    },
+                    required=["dish_id", "quantity"],
+                ),
+            ),
+            types.FunctionDeclaration(
+                name="remove_from_cart",
+                description="Remove a dish from the cart (use before add_to_cart when swapping items).",
+                parameters=types.Schema(
+                    type=types.Type.OBJECT,
+                    properties={
+                        "dish_id": types.Schema(type=types.Type.STRING),
                     },
                     required=["dish_id"],
                 ),
@@ -269,6 +293,36 @@ class GeminiProvider(AIProvider):
             )
 
         contents = []
+        # Deterministic guard for ultra-vague requests with no dish, cuisine, budget, spice, or ETA clue
+        _norm_msg = re.sub(r"[?!.,'\"]", "", user_message.lower()).strip()
+        _vague_exact = {
+            "im hungry order me food", "i am hungry order me food", "order me food",
+            "order me something", "get me food", "something nice", "anything",
+            "surprise me", "kuch bhi", "kuch accha", "kuch khana manga do", "hungry",
+        }
+        _is_vague = (not explicit_confirm) and (not context.get("pending_confirmation_id")) and (
+            _norm_msg in _vague_exact
+            or (
+                ("hungry" in _norm_msg or "order me food" in _norm_msg or "order me something" in _norm_msg)
+                and not any(k in _norm_msg for k in (
+                    "spicy", "mild", "sweet", "jain", "veg", "nonveg", "chicken", "paneer",
+                    "biryani", "dosa", "idli", "noodle", "chinese", "north indian", "south indian",
+                    "dessert", "salad", "seafood", "prawn", "chaat", "under", "below", "min", "₹", "rs",
+                ))
+            )
+        )
+        if _is_vague:
+            return AgentTurnResult(
+                response_text=(
+                    f"I'd love to help find something great in **{profile.get('city', 'your city')}** ({profile.get('diet', 'veg')})! "
+                    "What cuisine or dish are you craving, how spicy do you like it, and what's your budget?"
+                ),
+                provider=self.name,
+                model_name=self.model_name,
+                traces=executor.traces,
+                asks_clarifying_question=True,
+            )
+
         for msg in history[-10:]:
             role = "model" if msg["role"] == "assistant" else "user"
             contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg["content"])]))
@@ -351,6 +405,8 @@ class GeminiProvider(AIProvider):
                     elif fc.name == "get_menu":
                         exec_args.setdefault("compact", True)
                         exec_args.setdefault("limit", 12)
+                    elif fc.name == "preview_order" and explicit_confirm:
+                        exec_args["enforce_budget"] = False
                     res = executor.call(fc.name, **exec_args)
 
                 if not res.get("ok") and res.get("error") in {
@@ -358,12 +414,13 @@ class GeminiProvider(AIProvider):
                     "ALLERGEN_UNKNOWN",
                     "DIET_VIOLATION",
                     "RESTAURANT_CLOSED",
+                    "OUT_OF_DELIVERY_ZONE",
                     "BUDGET_EXCEEDED",
                     "HIGH_VALUE_CONFIRMATION_REQUIRED",
                 }:
                     refused_or_alt = True
 
-                if fc.name in {"add_to_cart", "view_cart"} and res.get("ok"):
+                if fc.name in {"add_to_cart", "update_cart_item", "remove_from_cart", "view_cart"} and res.get("ok"):
                     cart_out = res.get("cart")
                 if fc.name == "preview_order" and res.get("ok"):
                     preview_out = res

@@ -2,17 +2,40 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import time
 from typing import Any
 
 import httpx
 from sqlalchemy.orm import Session, joinedload
 
 from ..core.config import get_settings
-from ..core.constants import normalize_city
+from ..core.constants import get_city_center, normalize_city
 from ..models.entities import Dish, Restaurant, UserProfile
 from .guardrails import is_dish_allergen_safe, is_dish_diet_compatible
 
 IST = timezone(timedelta(hours=5, minutes=30))
+_WEATHER_CACHE_TTL_SECONDS = 600.0
+_WEATHER_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+# WMO Weather interpretation codes (Open-Meteo)
+_WMO_CODES = {
+    0: "Clear sky",
+    1: "Mainly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Foggy",
+    48: "Depositing rime fog",
+    51: "Light drizzle",
+    53: "Moderate drizzle",
+    55: "Dense drizzle",
+    61: "Slight rain",
+    63: "Moderate rain",
+    65: "Heavy rain",
+    80: "Rain showers",
+    81: "Moderate rain showers",
+    82: "Heavy rain showers",
+    95: "Thunderstorm",
+}
 
 FALLBACK_CITY_WEATHER = {
     "Bengaluru": {"temp_c": 22, "condition": "Pleasant & breezy", "mood": "warm"},
@@ -38,8 +61,24 @@ def get_time_slot(at_time: datetime | None = None) -> dict[str, Any]:
     return {"slot": "late_night", "label": "Late-Night Cravings", "suggested_cuisines": ["Biryani", "Street Food", "Desserts"], "spice_hint": "comfort"}
 
 
+def _temp_to_mood(temp_c: float, condition: str) -> str:
+    low = condition.lower()
+    if any(w in low for w in ("rain", "drizzle", "storm", "fog")):
+        return "warm"
+    if temp_c <= 22:
+        return "warm"
+    if temp_c >= 30:
+        return "refreshing"
+    return "balanced"
+
+
 async def fetch_weather(city: str) -> dict[str, Any]:
     norm_city = normalize_city(city)
+    now = time.monotonic()
+    cached = _WEATHER_CACHE.get(norm_city)
+    if cached and (now - cached[0]) < _WEATHER_CACHE_TTL_SECONDS:
+        return cached[1]
+
     settings = get_settings()
     if settings.WEATHER_API_KEY.strip():
         try:
@@ -52,12 +91,42 @@ async def fetch_weather(city: str) -> dict[str, Any]:
                     data = resp.json()
                     temp = float(data["main"]["temp"])
                     desc = data["weather"][0]["description"].title()
-                    mood = "warm" if temp <= 22 else ("refreshing" if temp >= 30 else "balanced")
-                    return {"city": norm_city, "temp_c": round(temp, 1), "condition": desc, "mood": mood, "source": "live_api"}
+                    out = {"city": norm_city, "temp_c": round(temp, 1), "condition": desc, "mood": _temp_to_mood(temp, desc), "source": "live_api"}
+                    _WEATHER_CACHE[norm_city] = (now, out)
+                    return out
         except Exception:
             pass
+
+    # Free live weather via Open-Meteo (no API key required)
+    try:
+        lat, lng = get_city_center(norm_city)
+        async with httpx.AsyncClient(timeout=3.5) as client:
+            resp = await client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={"latitude": lat, "longitude": lng, "current": "temperature_2m,weather_code"},
+            )
+            if resp.status_code == 200:
+                cur = resp.json().get("current") or {}
+                if "temperature_2m" in cur:
+                    temp = float(cur["temperature_2m"])
+                    code = int(cur.get("weather_code", 0) or 0)
+                    desc = _WMO_CODES.get(code, "Clear")
+                    out = {
+                        "city": norm_city,
+                        "temp_c": round(temp, 1),
+                        "condition": desc,
+                        "mood": _temp_to_mood(temp, desc),
+                        "source": "open_meteo_live",
+                    }
+                    _WEATHER_CACHE[norm_city] = (now, out)
+                    return out
+    except Exception:
+        pass
+
     fb = FALLBACK_CITY_WEATHER.get(norm_city, {"temp_c": 26, "condition": "Clear", "mood": "balanced"})
-    return {"city": norm_city, **fb, "source": "deterministic_fallback"}
+    out = {"city": norm_city, **fb, "source": "deterministic_fallback"}
+    _WEATHER_CACHE[norm_city] = (now - (_WEATHER_CACHE_TTL_SECONDS - 60.0), out)  # short 60s retry window for fallback
+    return out
 
 
 async def get_contextual_recommendations(

@@ -41,7 +41,7 @@ def _summarize_result(tool_name: str, result: dict[str, Any]) -> str:
     if tool_name == "get_menu":
         rest = result.get("restaurant", {}).get("name", "")
         return f"Loaded {result.get('count', 0)} safe matching dishes from {rest}"
-    if tool_name in {"add_to_cart", "view_cart"}:
+    if tool_name in {"add_to_cart", "update_cart_item", "remove_from_cart", "view_cart"}:
         cart = result.get("cart", {})
         return f"Cart: {cart.get('item_count', 0)} item(s), Total ₹{cart.get('total_amount', 0):.2f}"
     if tool_name == "preview_order":

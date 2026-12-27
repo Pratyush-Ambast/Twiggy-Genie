@@ -259,40 +259,91 @@ def get_recent_searches(
 
 @router.get("/api/evals/latest")
 def get_latest_eval(db: Session = Depends(get_db)) -> dict:
+    import json
+    from pathlib import Path
+
     run = db.query(EvaluationRun).order_by(EvaluationRun.created_at.desc()).first()
-    if not run:
-        return {"available": False, "run": None}
-    results = db.query(EvaluationResult).filter(EvaluationResult.run_id == run.id).order_by(EvaluationResult.intent_id.asc()).all()
-    return {
-        "available": True,
-        "run": {
-            "id": run.id,
-            "provider": run.provider,
-            "model_name": run.model_name,
-            "total_intents": run.total_intents,
-            "passed_intents": run.passed_intents,
-            "failed_intents": run.failed_intents,
-            "allergen_violations": run.allergen_violations,
-            "dietary_violations": run.dietary_violations,
-            "budget_violations": run.budget_violations,
-            "eta_violations": run.eta_violations,
-            "confirmation_compliance_rate": float(run.confirmation_compliance_rate),
-            "avg_mcp_calls": float(run.avg_mcp_calls),
-            "avg_latency_ms": float(run.avg_latency_ms),
-            "total_duration_ms": float(run.total_duration_ms),
-            "total_tokens": run.total_tokens,
-            "estimated_cost_usd": float(run.estimated_cost_usd) if run.estimated_cost_usd is not None else None,
-            "created_at": run.created_at.isoformat(),
-        },
-        "results": [
-            {
-                "intent_id": r.intent_id,
-                "intent_text": r.intent_text,
-                "passed": r.passed,
-                "failure_reason": r.failure_reason,
-                "mcp_calls_count": r.mcp_calls_count,
-                "latency_ms": float(r.latency_ms),
+    if run:
+        results = db.query(EvaluationResult).filter(EvaluationResult.run_id == run.id).order_by(EvaluationResult.intent_id.asc()).all()
+        return {
+            "available": True,
+            "source": "database",
+            "run": {
+                "id": run.id,
+                "provider": run.provider,
+                "model_name": run.model_name,
+                "total_intents": run.total_intents,
+                "passed_intents": run.passed_intents,
+                "failed_intents": run.failed_intents,
+                "allergen_violations": run.allergen_violations,
+                "dietary_violations": run.dietary_violations,
+                "budget_violations": run.budget_violations,
+                "eta_violations": run.eta_violations,
+                "confirmation_compliance_rate": float(run.confirmation_compliance_rate),
+                "avg_mcp_calls": float(run.avg_mcp_calls),
+                "avg_latency_ms": float(run.avg_latency_ms),
+                "total_duration_ms": float(run.total_duration_ms),
+                "total_tokens": run.total_tokens,
+                "estimated_cost_usd": float(run.estimated_cost_usd) if run.estimated_cost_usd is not None else None,
+                "created_at": run.created_at.isoformat(),
+            },
+            "results": [
+                {
+                    "intent_id": r.intent_id,
+                    "intent_text": r.intent_text,
+                    "passed": r.passed,
+                    "failure_reason": r.failure_reason,
+                    "mcp_calls_count": r.mcp_calls_count,
+                    "latency_ms": float(r.latency_ms),
+                }
+                for r in results
+            ],
+        }
+
+    # Fallback: serve the latest committed reproducible evaluation report so fresh deploys always return real metrics.
+    repo_root = Path(__file__).resolve().parents[4]
+    for fname in ("eval_gemini_phase3_40.json", "eval_gemini_40.json", "eval_mock_phase3_40.json", "eval_mock_40.json"):
+        rp = repo_root / "evals" / "reports" / fname
+        if rp.exists():
+            data = json.loads(rp.read_text(encoding="utf-8"))
+            summary = data.get("summary", {})
+            raw_results = data.get("results", [])
+            return {
+                "available": True,
+                "source": "committed_report",
+                "report_file": fname,
+                "run": {
+                    "id": fname,
+                    "provider": summary.get("provider"),
+                    "model_name": summary.get("model_name"),
+                    "total_intents": summary.get("total_intents", len(raw_results)),
+                    "passed_intents": summary.get("passed_intents", 0),
+                    "failed_intents": summary.get("failed_intents", 0),
+                    "pass_rate_percent": summary.get("pass_rate_percent"),
+                    "allergen_violations": summary.get("allergen_violations", 0),
+                    "dietary_violations": summary.get("dietary_violations", 0),
+                    "budget_violations": summary.get("budget_violations", 0),
+                    "eta_violations": summary.get("eta_violations", 0),
+                    "confirmation_compliance_rate": summary.get("confirmation_compliance_rate", 100.0),
+                    "avg_mcp_calls": summary.get("avg_mcp_calls", 0.0),
+                    "avg_latency_ms": summary.get("avg_latency_ms", 0.0),
+                    "median_latency_ms": summary.get("median_latency_ms"),
+                    "total_duration_ms": summary.get("total_duration_ms", 0.0),
+                    "total_tokens": summary.get("total_tokens"),
+                    "estimated_cost_usd": summary.get("estimated_cost_usd"),
+                    "created_at": summary.get("executed_at"),
+                },
+                "results": [
+                    {
+                        "intent_id": r.get("intent_id"),
+                        "intent_text": r.get("intent_text"),
+                        "passed": r.get("passed"),
+                        "failure_reason": r.get("failure_reason"),
+                        "mcp_calls_count": r.get("mcp_calls_count", 0),
+                        "latency_ms": float(r.get("latency_ms", 0.0)),
+                    }
+                    for r in raw_results
+                ],
             }
-            for r in results
-        ],
-    }
+
+    return {"available": False, "source": None, "run": None, "results": []}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Brain, LogOut, Save, Shield, Trash2, UserPlus } from "lucide-react";
+import { Brain, LogOut, MapPin, Plus, Save, Shield, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { Diet, UserState } from "@/lib/types";
@@ -26,6 +26,12 @@ export function ProfileView({ token, user, onAuth, onLogout, onUserUpdated }: Pr
   const [fullName, setFullName] = useState("");
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [prefs, setPrefs] = useState<any>(null);
+  const [addresses, setAddresses] = useState<any[]>([]);
+  const [addrLabel, setAddrLabel] = useState("Home");
+  const [addrLine, setAddrLine] = useState("");
+  const [addrCity, setAddrCity] = useState(user?.profile.city || "Bengaluru");
+  const [addrPincode, setAddrPincode] = useState("");
+  const [addrDefault, setAddrDefault] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -33,6 +39,7 @@ export function ProfileView({ token, user, onAuth, onLogout, onUserUpdated }: Pr
       setDiet(user.profile.diet);
       setAllergens(user.profile.allergens);
       setCity(user.profile.city);
+      setAddrCity(user.profile.city);
       setBudget(String(user.profile.default_budget || 500));
     }
   }, [user]);
@@ -40,7 +47,43 @@ export function ProfileView({ token, user, onAuth, onLogout, onUserUpdated }: Pr
   useEffect(() => {
     if (!token) return;
     apiFetch("/api/preferences", {}, token).then(setPrefs).catch(() => {});
+    apiFetch<any[]>("/api/addresses", {}, token).then(setAddresses).catch(() => {});
   }, [token]);
+
+  const addAddress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !addrLine.trim()) return;
+    try {
+      await apiFetch("/api/addresses", {
+        method: "POST",
+        body: JSON.stringify({
+          label: addrLabel || "Home",
+          address_line: addrLine.trim(),
+          city: addrCity,
+          pincode: addrPincode.trim() || "560001",
+          is_default: addrDefault,
+        }),
+      }, token);
+      const list = await apiFetch<any[]>("/api/addresses", {}, token);
+      setAddresses(list);
+      setAddrLine("");
+      setAddrPincode("");
+      setMsg("Delivery address saved!");
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const removeAddress = async (id: string) => {
+    if (!token) return;
+    try {
+      await apiFetch(`/api/addresses/${id}`, { method: "DELETE" }, token);
+      setAddresses((prev) => prev.filter((a) => a.id !== id));
+      setMsg("Address removed.");
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
 
   const toggleAllergen = (a: string) => {
     setAllergens((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a]));
@@ -175,6 +218,47 @@ export function ProfileView({ token, user, onAuth, onLogout, onUserUpdated }: Pr
           </button>
         )}
       </div>
+
+      {/* Delivery Addresses CRUD (/api/addresses) */}
+      {user && (
+        <div className="bg-white rounded-3xl border border-zinc-200 p-6 shadow-card space-y-4">
+          <h3 className="font-bold text-zinc-900 flex items-center gap-2"><MapPin className="w-4 h-4 text-brand-500" /> Saved Delivery Addresses</h3>
+          {addresses.length > 0 ? (
+            <div className="space-y-2">
+              {addresses.map((a) => (
+                <div key={a.id} className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-surface px-3.5 py-2.5 text-xs">
+                  <div>
+                    <p className="font-semibold text-zinc-900">
+                      {a.label} {a.is_default && <span className="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px]">Default</span>}
+                    </p>
+                    <p className="text-zinc-600">{a.address_line}, {a.city} — {a.pincode}</p>
+                  </div>
+                  <button onClick={() => removeAddress(a.id)} className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50" title="Delete address">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-zinc-500">No saved addresses yet — orders default to your selected city center.</p>
+          )}
+          <form onSubmit={addAddress} className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+            <input value={addrLabel} onChange={(e) => setAddrLabel(e.target.value)} placeholder="Label (Home)" className="sm:col-span-2 border border-zinc-300 rounded-xl px-3 py-2 text-xs" />
+            <input value={addrLine} onChange={(e) => setAddrLine(e.target.value)} placeholder="Street / Landmark" className="sm:col-span-4 border border-zinc-300 rounded-xl px-3 py-2 text-xs" required />
+            <select value={addrCity} onChange={(e) => setAddrCity(e.target.value)} className="sm:col-span-2 border border-zinc-300 rounded-xl px-2 py-2 text-xs bg-white">
+              {CITIES.map((c) => <option key={c}>{c}</option>)}
+            </select>
+            <input value={addrPincode} onChange={(e) => setAddrPincode(e.target.value)} placeholder="Pincode" className="sm:col-span-2 border border-zinc-300 rounded-xl px-3 py-2 text-xs" />
+            <button type="submit" className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-zinc-900 hover:bg-brand-500 text-white text-xs font-semibold">
+              <Plus className="w-3.5 h-3.5" /> Add
+            </button>
+            <label className="sm:col-span-12 flex items-center gap-1.5 text-[11px] text-zinc-600 cursor-pointer">
+              <input type="checkbox" checked={addrDefault} onChange={(e) => setAddrDefault(e.target.checked)} />
+              Set as default delivery address
+            </label>
+          </form>
+        </div>
+      )}
 
       {/* Preference Memory (Bonus G2) */}
       {user && prefs && (

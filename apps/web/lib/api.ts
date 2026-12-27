@@ -67,33 +67,40 @@ export async function streamGenieChat(
   const decoder = new TextDecoder();
   let buffer = "";
 
+  const dispatchFrame = (frame: string) => {
+    let eventName = "message";
+    let dataStr = "";
+    for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+    }
+    if (!dataStr) return;
+    try {
+      const parsed = JSON.parse(dataStr);
+      if (eventName === "tool_trace") callbacks.onTrace?.(parsed);
+      else if (eventName === "token") callbacks.onToken?.(parsed.text || "");
+      else if (eventName === "cart_update") callbacks.onCart?.(parsed);
+      else if (eventName === "preview") callbacks.onPreview?.(parsed);
+      else if (eventName === "order_update") callbacks.onOrder?.(parsed);
+      else if (eventName === "done") callbacks.onDone?.(parsed);
+      else if (eventName === "error") callbacks.onError?.(parsed.message || "Error");
+    } catch {
+      // ignore malformed chunk
+    }
+  };
+
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) {
+      if (buffer.trim()) dispatchFrame(buffer);
+      break;
+    }
     buffer += decoder.decode(value, { stream: true });
-    const frames = buffer.split("\n\n");
+    const frames = buffer.split(/\r?\n\r?\n/);
     buffer = frames.pop() || "";
 
     for (const frame of frames) {
-      let eventName = "message";
-      let dataStr = "";
-      for (const line of frame.split("\n")) {
-        if (line.startsWith("event:")) eventName = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
-      }
-      if (!dataStr) continue;
-      try {
-        const parsed = JSON.parse(dataStr);
-        if (eventName === "tool_trace") callbacks.onTrace?.(parsed);
-        else if (eventName === "token") callbacks.onToken?.(parsed.text || "");
-        else if (eventName === "cart_update") callbacks.onCart?.(parsed);
-        else if (eventName === "preview") callbacks.onPreview?.(parsed);
-        else if (eventName === "order_update") callbacks.onOrder?.(parsed);
-        else if (eventName === "done") callbacks.onDone?.(parsed);
-        else if (eventName === "error") callbacks.onError?.(parsed.message || "Error");
-      } catch {
-        // ignore malformed chunk
-      }
+      dispatchFrame(frame);
     }
   }
 }

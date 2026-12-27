@@ -1,8 +1,8 @@
 "use client";
 
-import { Compass, Package, ShoppingBag, Sparkles, User, Users } from "lucide-react";
-import { useEffect, useState } from "react";
-import { apiFetch, getStoredToken, setStoredToken } from "@/lib/api";
+import { Compass, ExternalLink, Package, RefreshCw, ShoppingBag, Sparkles, User, Users } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { API_URL, apiFetch, getStoredToken, setStoredToken } from "@/lib/api";
 import { CartState, Order, UserState } from "@/lib/types";
 import { CartDrawer } from "@/components/CartDrawer";
 import { DiscoverView } from "@/components/DiscoverView";
@@ -23,6 +23,8 @@ export default function HomePage() {
   const [timeLabel, setTimeLabel] = useState("Ready to order");
   const [trackOrderId, setTrackOrderId] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
+  const [bootStatus, setBootStatus] = useState("Connecting to Twiggy Commerce API & MCP Server…");
+  const [bootError, setBootError] = useState<string | null>(null);
 
   const hydrateSession = async (tok: string) => {
     const profile = await apiFetch<UserState>("/api/profile", {}, tok);
@@ -37,9 +39,17 @@ export default function HomePage() {
       .catch(() => {});
   };
 
-  useEffect(() => {
-    (async () => {
+  const bootstrapSession = useCallback(async () => {
+    setBooting(true);
+    setBootError(null);
+    const maxAttempts = 4;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
+        setBootStatus(
+          attempt === 1
+            ? "Connecting to Twiggy Commerce API & MCP Server…"
+            : `Waking up Twiggy backend… (attempt ${attempt}/${maxAttempts})`
+        );
         let tok = getStoredToken();
         if (tok) {
           try {
@@ -47,26 +57,44 @@ export default function HomePage() {
             setToken(tok);
             setBooting(false);
             return;
-          } catch {
-            setStoredToken(null);
-            tok = null;
+          } catch (innerErr: any) {
+            // Clear only auth failures; rethrow network/cold-start errors to retry cleanly
+            const msg = String(innerErr?.message || "");
+            if (msg.includes("401") || msg.toLowerCase().includes("token") || msg.toLowerCase().includes("unauthorized")) {
+              setStoredToken(null);
+              tok = null;
+            } else {
+              throw innerErr;
+            }
           }
         }
-        // Automatically provision a fresh safe demo eval session so Genie works immediately!
-        const evalRes = await apiFetch<{ token: string }>("/api/eval/token", {
-          method: "POST",
-          body: JSON.stringify({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 }),
-        }, null);
+        const evalRes = await apiFetch<{ token: string }>(
+          "/api/eval/token",
+          {
+            method: "POST",
+            body: JSON.stringify({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 }),
+          },
+          null
+        );
         setStoredToken(evalRes.token);
         setToken(evalRes.token);
         await hydrateSession(evalRes.token);
-      } catch {
-        // Backend may not be running yet; UI renders clean error notice
-      } finally {
         setBooting(false);
+        return;
+      } catch (err: any) {
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 2000 * attempt));
+        } else {
+          setBootError(err?.message || "Backend is waking up or unreachable.");
+          setBooting(false);
+        }
       }
-    })();
+    }
   }, []);
+
+  useEffect(() => {
+    bootstrapSession();
+  }, [bootstrapSession]);
 
   const handleAuth = async (newToken: string, newUser?: UserState) => {
     setStoredToken(newToken);
@@ -194,37 +222,46 @@ export default function HomePage() {
       {/* Main Content */}
       <main className="flex-1 pb-20 md:pb-6">
         {booting ? (
-          <div className="h-[70vh] flex items-center justify-center text-sm text-zinc-500">
-            Connecting to Twiggy Commerce API &amp; MCP Server…
+          <div className="h-[70vh] flex flex-col items-center justify-center gap-3 text-sm text-zinc-500">
+            <RefreshCw className="w-5 h-5 animate-spin text-brand-500" />
+            <span>{bootStatus}</span>
           </div>
         ) : !token && tab !== "profile" ? (
           <div className="max-w-md mx-auto mt-16 p-6 bg-white rounded-3xl border border-zinc-200 text-center space-y-3 shadow-card">
             <h2 className="font-bold text-zinc-900">Backend not connected</h2>
             <p className="text-xs text-zinc-500">
-              Start the Commerce API on <code className="font-mono">http://localhost:8000</code> and refresh, or sign in under Profile.
+              {bootError || `Unable to reach ${API_URL}.`} Free-tier Render instances may take ~30s to wake up.
             </p>
-            <button onClick={() => setTab("profile")} className="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-semibold">
-              Open Profile
-            </button>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button onClick={bootstrapSession} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold">
+                <RefreshCw className="w-3.5 h-3.5" /> Retry Connection
+              </button>
+              <button onClick={() => setTab("profile")} className="px-4 py-2 rounded-xl border border-zinc-300 text-zinc-700 text-xs font-semibold">
+                Open Profile
+              </button>
+            </div>
           </div>
         ) : (
           <>
-            {tab === "genie" && token && (
-              <GenieChatView
-                token={token}
-                user={user}
-                weather={weather}
-                timeLabel={timeLabel}
-                onCartUpdate={(c) => setCart(c)}
-                onOrderPlaced={(o) => {
-                  setTrackOrderId(o.id);
-                  apiFetch<CartState>("/api/cart", {}, token).then(setCart).catch(() => {});
-                }}
-                onTrackOrder={(oid) => {
-                  setTrackOrderId(oid);
-                  setTab("orders");
-                }}
-              />
+            {/* Keep GenieChatView mounted across tab switches to preserve chat history, traces & previews */}
+            {token && (
+              <div className={tab === "genie" ? "" : "hidden"}>
+                <GenieChatView
+                  token={token}
+                  user={user}
+                  weather={weather}
+                  timeLabel={timeLabel}
+                  onCartUpdate={(c) => setCart(c)}
+                  onOrderPlaced={(o) => {
+                    setTrackOrderId(o.id);
+                    apiFetch<CartState>("/api/cart", {}, token).then(setCart).catch(() => {});
+                  }}
+                  onTrackOrder={(oid) => {
+                    setTrackOrderId(oid);
+                    setTab("orders");
+                  }}
+                />
+              </div>
             )}
             {tab === "discover" && token && (
               <DiscoverView token={token} defaultCity={user?.profile.city || "Bengaluru"} onAddDish={addDishToCart} />
@@ -254,6 +291,25 @@ export default function HomePage() {
           </>
         )}
       </main>
+
+      {/* Public Documentation & Eval Links Footer */}
+      <footer className="hidden md:flex items-center justify-between px-6 py-2.5 text-[11px] text-zinc-500 border-t border-zinc-200 bg-white/80 no-print">
+        <span>Twiggy + Genie • AI Food Commerce &amp; Remote MCP Ecosystem</span>
+        <div className="flex items-center gap-4">
+          <a href="https://github.com/Pratyush-Ambast/Twiggy-Genie" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-zinc-900">
+            GitHub <ExternalLink className="w-3 h-3" />
+          </a>
+          <a href="https://github.com/Pratyush-Ambast/Twiggy-Genie#readme" target="_blank" rel="noreferrer" className="hover:text-zinc-900">
+            README
+          </a>
+          <a href="https://github.com/Pratyush-Ambast/Twiggy-Genie/blob/main/MCP_SETUP.md" target="_blank" rel="noreferrer" className="hover:text-zinc-900">
+            MCP Setup
+          </a>
+          <a href={`${API_URL}/api/evals/latest`} target="_blank" rel="noreferrer" className="hover:text-zinc-900">
+            Latest Evals
+          </a>
+        </div>
+      </footer>
 
       {/* Mobile Bottom Nav */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-zinc-200 grid grid-cols-5 py-1.5 no-print">

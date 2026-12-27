@@ -33,10 +33,11 @@ def _serialize_restaurant(r: Restaurant, delivery_lat: float, delivery_lng: floa
         "name": r.name,
         "city": r.city,
         "cuisine": r.cuisine,
-        "description": r.description,
+        "description": desc_meta["sanitized_text"],
         "description_untrusted_meta": {
             "is_untrusted_data": True,
             "injection_detected": desc_meta["injection_detected"],
+            "description_quarantined": desc_meta["injection_detected"],
         },
         "lat": float(r.lat),
         "lng": float(r.lng),
@@ -126,6 +127,10 @@ def search_restaurants_data(
     query: str | None = None,
     dish_query: str | None = None,
     max_dish_price: float | None = None,
+    min_spice: int | None = None,
+    veg_only: bool = False,
+    jain_only: bool = False,
+    max_eta: int | None = None,
     min_rating: float | None = None,
     max_price_band: int | None = None,
     open_only: bool = False,
@@ -149,40 +154,6 @@ def search_restaurants_data(
     if open_only:
         q = q.filter(Restaurant.is_open.is_(True))
 
-    # Optional DB-backed dish discovery (strictly respects profile diet/allergens/availability — zero hardcoded city exceptions)
-    matched_dishes_by_rest: dict[str, list[dict[str, Any]]] | None = None
-    if dish_query or max_dish_price is not None:
-        profile = user_ctx[1] if user_ctx else None
-        candidates = q.options(joinedload(Restaurant.dishes)).order_by(Restaurant.is_open.desc(), Restaurant.rating.desc()).all()
-        dq = dish_query.strip().lower() if dish_query and dish_query.strip() else None
-        matched_dishes_by_rest = {}
-        filtered_rests: list[Restaurant] = []
-        for r in candidates:
-            safe_matches = []
-            for d in sorted(r.dishes, key=lambda x: (-float(x.rating), float(x.price))):
-                if not d.is_available:
-                    continue
-                if dq and dq not in d.name.lower():
-                    continue
-                if max_dish_price is not None and float(d.price) > max_dish_price:
-                    continue
-                if profile:
-                    d_ok, _ = is_dish_diet_compatible(d, profile.diet)
-                    a_ok, _ = is_dish_allergen_safe(d, profile.allergens)
-                    if not (d_ok and a_ok):
-                        continue
-                safe_matches.append(_compact_dish(d) if compact else _serialize_dish(d, profile=profile, restaurant=r))
-                if len(safe_matches) >= 5:
-                    break
-            if safe_matches:
-                matched_dishes_by_rest[r.id] = safe_matches
-                filtered_rests.append(r)
-            if len(filtered_rests) >= limit:
-                break
-        restaurants = filtered_rests
-    else:
-        restaurants = q.order_by(Restaurant.is_open.desc(), Restaurant.rating.desc()).limit(limit).all()
-
     if user_ctx:
         user, profile = user_ctx
         loc = get_delivery_location(db, user.id, profile)
@@ -192,6 +163,61 @@ def search_restaurants_data(
             db.commit()
     else:
         lat, lng = get_city_center(target_city or "Bengaluru")
+
+    needs_dish_filter = bool(dish_query or max_dish_price is not None or min_spice is not None or veg_only or jain_only)
+    matched_dishes_by_rest: dict[str, list[dict[str, Any]]] | None = None
+    if needs_dish_filter or max_eta is not None:
+        profile = user_ctx[1] if user_ctx else None
+        candidates = q.options(joinedload(Restaurant.dishes)).order_by(Restaurant.is_open.desc(), Restaurant.rating.desc()).all()
+        dq = dish_query.strip().lower() if dish_query and dish_query.strip() else None
+        if needs_dish_filter:
+            matched_dishes_by_rest = {}
+        filtered_rests: list[Restaurant] = []
+        for r in candidates:
+            if max_eta is not None and not needs_dish_filter:
+                rest_eta = estimate_delivery_eta(r.lat, r.lng, lat, lng, prep_minutes=18)
+                if rest_eta["eta_minutes"] > max_eta:
+                    continue
+                filtered_rests.append(r)
+                if len(filtered_rests) >= limit:
+                    break
+                continue
+
+            safe_matches = []
+            for d in sorted(r.dishes, key=lambda x: (-float(x.rating), float(x.price))):
+                if not d.is_available:
+                    continue
+                if dq and dq not in d.name.lower():
+                    continue
+                if veg_only and d.veg_type != "veg":
+                    continue
+                if jain_only and not (d.veg_type == "veg" and bool(d.jain_friendly)):
+                    continue
+                if min_spice is not None and int(d.spice_level) < min_spice:
+                    continue
+                if max_dish_price is not None and float(d.price) > max_dish_price:
+                    continue
+                if max_eta is not None:
+                    d_eta = estimate_delivery_eta(r.lat, r.lng, lat, lng, prep_minutes=int(d.prep_minutes))
+                    if d_eta["eta_minutes"] > max_eta:
+                        continue
+                if profile:
+                    d_ok, _ = is_dish_diet_compatible(d, profile.diet)
+                    a_ok, _ = is_dish_allergen_safe(d, profile.allergens)
+                    if not (d_ok and a_ok):
+                        continue
+                safe_matches.append(_compact_dish(d) if compact else _serialize_dish(d, profile=profile, restaurant=r))
+                if len(safe_matches) >= 5:
+                    break
+            if safe_matches:
+                if matched_dishes_by_rest is not None:
+                    matched_dishes_by_rest[r.id] = safe_matches
+                filtered_rests.append(r)
+            if len(filtered_rests) >= limit:
+                break
+        restaurants = filtered_rests
+    else:
+        restaurants = q.order_by(Restaurant.is_open.desc(), Restaurant.rating.desc()).limit(limit).all()
 
     results = []
     for r in restaurants:
@@ -213,6 +239,11 @@ def list_restaurants(
     city: str | None = Query(default=None),
     cuisine: str | None = Query(default=None),
     q: str | None = Query(default=None),
+    dish_query: str | None = Query(default=None),
+    min_spice: int | None = Query(default=None, ge=0, le=5),
+    veg_only: bool = Query(default=False),
+    jain_only: bool = Query(default=False),
+    max_eta: int | None = Query(default=None, ge=1, le=180),
     min_rating: float | None = Query(default=None, ge=0, le=5),
     max_price_band: int | None = Query(default=None, ge=1, le=4),
     open_only: bool = Query(default=False),
@@ -225,6 +256,11 @@ def list_restaurants(
         city=city,
         cuisine=cuisine,
         query=q,
+        dish_query=dish_query,
+        min_spice=min_spice,
+        veg_only=veg_only,
+        jain_only=jain_only,
+        max_eta=max_eta,
         min_rating=min_rating,
         max_price_band=max_price_band,
         open_only=open_only,
