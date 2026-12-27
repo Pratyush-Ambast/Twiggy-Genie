@@ -47,6 +47,7 @@ async def chat_sync(
         explicit_confirm=body.confirm_order,
         explicit_confirm_high_value=body.confirm_high_value,
         confirmation_id=body.confirmation_id,
+        second_confirmation_id=body.second_confirmation_id,
     )
 
 
@@ -70,6 +71,7 @@ async def chat_stream(
             explicit_confirm=body.confirm_order,
             explicit_confirm_high_value=body.confirm_high_value,
             confirmation_id=body.confirmation_id,
+            second_confirmation_id=body.second_confirmation_id,
         ),
         media_type="text/event-stream",
         headers={

@@ -1,6 +1,6 @@
 "use client";
 
-import { Compass, ExternalLink, Package, RefreshCw, ShoppingBag, Sparkles, User, Users } from "lucide-react";
+import { Compass, ExternalLink, Package, RefreshCw, ShoppingBag, Sparkles, User, Users, UtensilsCrossed } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { API_URL, apiFetch, getStoredToken, setStoredToken } from "@/lib/api";
 import { CartState, Order, UserState } from "@/lib/types";
@@ -152,11 +152,15 @@ export default function HomePage() {
     return apiFetch<any>("/api/orders/preview", { method: "POST", body: JSON.stringify({}) }, token);
   };
 
-  const placeOrder = async (confirmationId: string, confirmHighValue: boolean) => {
+  const placeOrder = async (confirmationId: string, confirmHighValue: boolean, secondConfirmationId?: string | null) => {
     if (!token) return;
     const order = await apiFetch<Order>("/api/orders", {
       method: "POST",
-      body: JSON.stringify({ confirmation_id: confirmationId, confirm_high_value: confirmHighValue }),
+      body: JSON.stringify({
+        confirmation_id: confirmationId,
+        confirm_high_value: confirmHighValue,
+        second_confirmation_id: secondConfirmationId || undefined,
+      }),
     }, token);
     const emptyCart = await apiFetch<CartState>("/api/cart", {}, token);
     setCart(emptyCart);
@@ -175,16 +179,16 @@ export default function HomePage() {
   return (
     <div className="min-h-screen flex flex-col bg-surface">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 h-16 bg-white/95 backdrop-blur border-b border-zinc-200 px-4 md:px-6 flex items-center justify-between no-print">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-500 to-amber-500 flex items-center justify-center text-white font-black text-lg shadow-sm">
-            T
+      <header className="sticky top-0 z-40 h-16 bg-white/95 backdrop-blur border-b border-zinc-200 px-4 md:px-6 flex items-center justify-between no-print shadow-sm">
+        <button onClick={() => setTab("genie")} className="flex items-center gap-2.5 text-left group">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-orange-500 via-brand-500 to-rose-500 flex items-center justify-center text-white shadow-md transition-transform group-hover:scale-105">
+            <UtensilsCrossed className="w-5 h-5" />
           </div>
           <div>
-            <p className="font-extrabold text-zinc-900 leading-none tracking-tight">Twiggy <span className="text-brand-500">+ Genie</span></p>
-            <p className="text-[10px] text-zinc-500 mt-0.5">AI Commerce • Remote MCP</p>
+            <p className="text-lg font-black text-zinc-900 leading-none tracking-tight">Twiggy</p>
+            <p className="text-[10px] font-medium text-zinc-500 mt-0.5">AI Food Ordering</p>
           </div>
-        </div>
+        </button>
 
         <nav className="hidden md:flex items-center gap-1 bg-zinc-100 p-1 rounded-xl">
           {navItems.map((item) => {
@@ -292,11 +296,11 @@ export default function HomePage() {
         )}
       </main>
 
-      {/* Public Documentation & Eval Links Footer */}
-      <footer className="hidden md:flex items-center justify-between px-6 py-2.5 text-[11px] text-zinc-500 border-t border-zinc-200 bg-white/80 no-print">
-        <span>Twiggy + Genie • AI Food Commerce &amp; Remote MCP Ecosystem</span>
-        <div className="flex items-center gap-4">
-          <a href="https://github.com/Pratyush-Ambast/Twiggy-Genie" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-zinc-900">
+      {/* Public Documentation & Eval Links Footer (mounted consistently across ALL tabs) */}
+      <footer className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-3 mb-14 md:mb-0 text-[11px] text-zinc-500 border-t border-zinc-200 bg-white/90 no-print">
+        <span className="font-medium text-zinc-600">Twiggy • AI Food Commerce &amp; Remote MCP Ecosystem</span>
+        <div className="flex flex-wrap items-center gap-4">
+          <a href="https://github.com/Pratyush-Ambast/Twiggy-Genie" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-zinc-900 font-medium">
             GitHub <ExternalLink className="w-3 h-3" />
           </a>
           <a href="https://github.com/Pratyush-Ambast/Twiggy-Genie#readme" target="_blank" rel="noreferrer" className="hover:text-zinc-900">

@@ -12,7 +12,7 @@ interface CartDrawerProps {
   onUpdateQty: (dishId: string, qty: number) => Promise<void>;
   onClear: () => Promise<void>;
   onPreview: () => Promise<OrderPreview | null>;
-  onPlaceOrder: (confirmationId: string, confirmHighValue: boolean) => Promise<void>;
+  onPlaceOrder: (confirmationId: string, confirmHighValue: boolean, secondConfirmationId?: string | null) => Promise<void>;
 }
 
 export function CartDrawer({ open, onClose, cart, onUpdateQty, onClear, onPreview, onPlaceOrder }: CartDrawerProps) {
@@ -42,7 +42,7 @@ export function CartDrawer({ open, onClose, cart, onUpdateQty, onClear, onPrevie
     setBusy(true);
     setError(null);
     try {
-      await onPlaceOrder(preview.confirmation_id, hvApproved);
+      await onPlaceOrder(preview.confirmation_id, hvApproved, preview.second_confirmation_id);
       setPreview(null);
       setHvApproved(false);
       onClose();
@@ -184,7 +184,14 @@ export function CartDrawer({ open, onClose, cart, onUpdateQty, onClear, onPrevie
                   {preview.requires_high_value_confirm && (
                     <label className="flex items-start gap-2 text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-2.5 cursor-pointer">
                       <input type="checkbox" checked={hvApproved} onChange={(e) => setHvApproved(e.target.checked)} className="mt-0.5" />
-                      <span>This order exceeds ₹2,000. I explicitly approve placing this high-value order.</span>
+                      <span>
+                        This order exceeds ₹2,000. I explicitly approve placing this high-value order.
+                        {preview.second_confirmation_id && (
+                          <span className="block font-mono text-[10px] text-amber-700 mt-0.5">
+                            2nd Token: {preview.second_confirmation_id}
+                          </span>
+                        )}
+                      </span>
                     </label>
                   )}
                   <button

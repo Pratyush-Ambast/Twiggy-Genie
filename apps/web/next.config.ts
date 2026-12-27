@@ -13,6 +13,10 @@ const nextConfig: NextConfig = {
         destination: `${API_PROXY_TARGET}/mcp`,
       },
       {
+        source: "/api/health",
+        destination: `${API_PROXY_TARGET}/health`,
+      },
+      {
         source: "/api/:path*",
         destination: `${API_PROXY_TARGET}/api/:path*`,
       },

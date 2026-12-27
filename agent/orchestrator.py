@@ -81,6 +81,7 @@ async def run_agent_turn(
     explicit_confirm: bool = False,
     explicit_confirm_high_value: bool = False,
     confirmation_id: str | None = None,
+    second_confirmation_id: str | None = None,
     provider_override: AIProvider | None = None,
 ) -> dict[str, Any]:
     conv = get_or_create_conversation(db, user.id, conversation_id, title=message[:60])
@@ -118,6 +119,7 @@ async def run_agent_turn(
             confirmation_id = confirmation_id or auto_cid
             if auto_hv:
                 explicit_confirm_high_value = True
+                second_confirmation_id = second_confirmation_id or conv_ctx.get("pending_second_confirmation_id")
 
     result = await provider.run_turn(
         user_message=message,
@@ -130,6 +132,7 @@ async def run_agent_turn(
         explicit_confirm=explicit_confirm,
         explicit_confirm_high_value=explicit_confirm_high_value,
         confirmation_id=confirmation_id,
+        second_confirmation_id=second_confirmation_id,
     )
 
     safe_text = redact_secrets(result.response_text)

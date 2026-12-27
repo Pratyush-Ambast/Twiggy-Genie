@@ -100,7 +100,7 @@ async def fetch_weather(city: str) -> dict[str, Any]:
     # Free live weather via Open-Meteo (no API key required)
     try:
         lat, lng = get_city_center(norm_city)
-        async with httpx.AsyncClient(timeout=3.5) as client:
+        async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.get(
                 "https://api.open-meteo.com/v1/forecast",
                 params={"latitude": lat, "longitude": lng, "current": "temperature_2m,weather_code"},

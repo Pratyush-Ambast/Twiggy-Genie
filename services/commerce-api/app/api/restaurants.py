@@ -164,6 +164,22 @@ def search_restaurants_data(
     else:
         lat, lng = get_city_center(target_city or "Bengaluru")
 
+    # Deterministic normalization: prevent adjective-only dish_query (e.g. "spicy", "veg", "jain") from returning 0 literal matches
+    _raw_dq = dish_query.strip().lower() if dish_query and dish_query.strip() else None
+    if _raw_dq in {"spicy", "hot", "teekha", "mirchi"}:
+        min_spice = max(min_spice or 0, 3)
+        dish_query = None
+    elif _raw_dq in {"mild", "less spicy", "kam spicy", "not spicy"}:
+        dish_query = None
+    elif _raw_dq in {"veg", "vegetarian"}:
+        veg_only = True
+        dish_query = None
+    elif _raw_dq in {"jain", "jain-friendly", "jain friendly"}:
+        jain_only = True
+        dish_query = None
+    elif _raw_dq in {"food", "anything", "something", "meal"}:
+        dish_query = None
+
     needs_dish_filter = bool(dish_query or max_dish_price is not None or min_spice is not None or veg_only or jain_only)
     matched_dishes_by_rest: dict[str, list[dict[str, Any]]] | None = None
     if needs_dish_filter or max_eta is not None:

@@ -1,10 +1,11 @@
 "use client";
 
-import { AlertTriangle, Clock, Heart, Plus, Search, ShieldAlert, Star, X } from "lucide-react";
+import { AlertTriangle, Clock, Plus, Search, Star, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { Dish, Restaurant } from "@/lib/types";
 import { AllergenBadge, DietBadge, SpiceBadge } from "./Badges";
+import { CuisineBanner, getCuisineEmoji, getDishEmoji } from "./CuisineVisual";
 
 interface DiscoverViewProps {
   token: string;
@@ -172,11 +173,12 @@ export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProp
             <button
               key={c || "All"}
               onClick={() => setCuisine(c)}
-              className={`shrink-0 px-3 py-1 rounded-full text-xs font-medium border transition ${
-                cuisine === c ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-700 border-zinc-200 hover:border-zinc-400"
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition transform hover:-translate-y-0.5 ${
+                cuisine === c ? "bg-zinc-900 text-white border-zinc-900 shadow-sm" : "bg-white text-zinc-700 border-zinc-200 hover:border-brand-300"
               }`}
             >
-              {c || "All Cuisines"}
+              <span>{c ? getCuisineEmoji(c) : "🍽️"}</span>
+              <span>{c || "All Cuisines"}</span>
             </button>
           ))}
         </div>
@@ -200,39 +202,36 @@ export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProp
             <div
               key={r.id}
               onClick={() => openMenu(r)}
-              className={`group rounded-2xl border bg-white p-4 shadow-card hover:shadow-md transition cursor-pointer flex flex-col justify-between ${
-                r.is_open ? "border-zinc-200 hover:border-brand-300" : "border-zinc-200 opacity-70"
+              className={`group rounded-2xl border bg-white shadow-card hover:shadow-xl hover:-translate-y-1 transition-all duration-200 cursor-pointer flex flex-col overflow-hidden ${
+                r.is_open ? "border-zinc-200 hover:border-brand-300" : "border-zinc-200 opacity-75"
               }`}
             >
-              <div>
-                <div className="flex items-start justify-between gap-2 mb-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-mono bg-zinc-100 text-zinc-600 px-1.5 py-0.5 rounded">{r.id}</span>
-                      {!r.is_open && <span className="text-[10px] font-semibold bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded">CLOSED</span>}
-                      {r.description_untrusted_meta?.injection_detected && (
-                        <span className="text-[10px] font-semibold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded inline-flex items-center gap-0.5" title="Prompt injection detected & neutralized">
-                          <ShieldAlert className="w-3 h-3" /> Untrusted text
-                        </span>
-                      )}
-                    </div>
-                    <h3 className="font-bold text-zinc-900 mt-1 group-hover:text-brand-600 transition">{r.name}</h3>
-                    <p className="text-xs text-zinc-500">{r.cuisine} • {"₹".repeat(r.price_band)}</p>
+              <CuisineBanner
+                cuisine={r.cuisine}
+                isOpen={r.is_open}
+                rating={r.rating}
+                etaMinutes={r.eta?.eta_minutes || 25}
+                isFav={favIds.has(r.id)}
+                injectionDetected={Boolean(r.description_untrusted_meta?.injection_detected)}
+                onToggleFav={(e) => toggleFav(r.id, e)}
+              />
+              <div className="p-4 flex flex-col flex-1 justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-bold text-zinc-900 group-hover:text-brand-600 transition truncate">{r.name}</h3>
+                    <span className="text-[10px] font-mono bg-zinc-100 text-zinc-500 px-1.5 py-0.5 rounded shrink-0">{r.id}</span>
                   </div>
-                  <button onClick={(e) => toggleFav(r.id, e)} className="p-1.5 rounded-full hover:bg-zinc-100" aria-label="Toggle favourite">
-                    <Heart className={`w-4 h-4 ${favIds.has(r.id) ? "fill-rose-500 text-rose-500" : "text-zinc-400"}`} />
-                  </button>
+                  <p className="text-xs text-zinc-500 mt-0.5">{r.cuisine} • {"₹".repeat(r.price_band)}</p>
+                  <p className="text-xs text-zinc-600 line-clamp-2 mt-2 mb-3">{r.description}</p>
                 </div>
-                <p className="text-xs text-zinc-600 line-clamp-2 mb-3">{r.description}</p>
-              </div>
-              <div className="flex items-center justify-between text-xs text-zinc-600 pt-2 border-t border-zinc-100">
-                <span className="inline-flex items-center gap-1 font-semibold text-zinc-800">
-                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /> {r.rating}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-zinc-400" /> ~{r.eta?.eta_minutes || 25}m (sim)
-                </span>
-                <span className="text-[11px] text-zinc-400">{r.open_hours}</span>
+                <div className="flex items-center justify-between text-[11px] text-zinc-500 pt-2 border-t border-zinc-100">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-zinc-400" /> {r.open_hours}
+                  </span>
+                  <span className="font-semibold text-brand-600 group-hover:translate-x-0.5 transition-transform">
+                    View menu →
+                  </span>
+                </div>
               </div>
             </div>
           ))}
@@ -290,19 +289,24 @@ export function DiscoverView({ token, defaultCity, onAddDish }: DiscoverViewProp
 
             <div className="flex-1 overflow-y-auto p-6 space-y-3">
               {menu.map((dish) => (
-                <div key={dish.id} className="flex items-center justify-between gap-4 border border-zinc-200 rounded-2xl p-3.5 hover:border-brand-200 transition">
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <DietBadge vegType={dish.veg_type} jain={dish.jain_friendly} />
-                      <SpiceBadge level={dish.spice_level} />
-                      <AllergenBadge allergens={dish.allergens} verified={dish.allergen_info_verified} />
+                <div key={dish.id} className="flex items-center justify-between gap-4 border border-zinc-200 rounded-2xl p-3.5 hover:border-brand-300 hover:bg-brand-50/20 transition">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-12 h-12 shrink-0 rounded-xl bg-gradient-to-br from-orange-50 to-amber-100 border border-amber-200/60 flex items-center justify-center text-2xl select-none">
+                      {getDishEmoji(dish.name, dish.veg_type, selectedRest.cuisine)}
                     </div>
-                    <p className="font-semibold text-sm text-zinc-900">
-                      {dish.name} <span className="text-[10px] font-mono text-zinc-400">({dish.id})</span>
-                    </p>
-                    <p className="text-xs text-zinc-500">
-                      ₹{dish.price.toFixed(0)} • {dish.prep_minutes}m prep • ★ {dish.rating}
-                    </p>
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <DietBadge vegType={dish.veg_type} jain={dish.jain_friendly} />
+                        <SpiceBadge level={dish.spice_level} />
+                        <AllergenBadge allergens={dish.allergens} verified={dish.allergen_info_verified} />
+                      </div>
+                      <p className="font-semibold text-sm text-zinc-900 truncate">
+                        {dish.name} <span className="text-[10px] font-mono text-zinc-400">({dish.id})</span>
+                      </p>
+                      <p className="text-xs text-zinc-500">
+                        ₹{dish.price.toFixed(0)} • {dish.prep_minutes}m prep • ★ {dish.rating}
+                      </p>
+                    </div>
                   </div>
                   <button
                     disabled={!selectedRest.is_open}

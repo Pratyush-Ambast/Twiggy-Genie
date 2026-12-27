@@ -155,6 +155,7 @@ class MockDeterministicProvider(AIProvider):
         explicit_confirm: bool = False,
         explicit_confirm_high_value: bool = False,
         confirmation_id: str | None = None,
+        second_confirmation_id: str | None = None,
     ) -> AgentTurnResult:
         text = user_message.strip()
         low = text.lower()
@@ -240,10 +241,13 @@ class MockDeterministicProvider(AIProvider):
         pending_conf = confirmation_id or context.get("pending_confirmation_id")
         is_confirm_msg = explicit_confirm or low.strip(".!") in CONFIRM_WORDS or "confirm order" in low
         if is_confirm_msg and pending_conf:
+            is_hv_approved = explicit_confirm_high_value or ("high value" in low) or ("yes confirm" in low and "2000" in low)
+            hv_token = second_confirmation_id or (context.get("pending_second_confirmation_id") if is_hv_approved else None)
             res = executor.call(
                 "place_order",
                 confirmation_id=pending_conf,
-                confirm_high_value=explicit_confirm_high_value or ("high value" in low) or ("yes confirm" in low and "2000" in low),
+                confirm_high_value=is_hv_approved,
+                second_confirmation_id=hv_token,
             )
             if not res.get("ok"):
                 err_code = res.get("error", "")
@@ -275,7 +279,11 @@ class MockDeterministicProvider(AIProvider):
                 model_name=self.model_name,
                 traces=executor.traces,
                 order=ord_d,
-                context_updates={"pending_confirmation_id": None, "last_order_id": ord_d["id"]},
+                context_updates={
+                    "pending_confirmation_id": None,
+                    "pending_second_confirmation_id": None,
+                    "last_order_id": ord_d["id"],
+                },
             )
 
         # 4. View cart intent
@@ -358,7 +366,10 @@ class MockDeterministicProvider(AIProvider):
                     preview=prev_res,
                     confirmation_required=True,
                     requires_high_value_confirm=bool(prev_res.get("requires_high_value_confirm")),
-                    context_updates={"pending_confirmation_id": prev_res["confirmation_id"]},
+                    context_updates={
+                        "pending_confirmation_id": prev_res["confirmation_id"],
+                        "pending_second_confirmation_id": prev_res.get("second_confirmation_id"),
+                    },
                 )
             return AgentTurnResult(
                 response_text=upd_res.get("message", "Could not update cart."),
@@ -401,7 +412,10 @@ class MockDeterministicProvider(AIProvider):
                                 preview=prev_res,
                                 confirmation_required=True,
                                 requires_high_value_confirm=bool(prev_res.get("requires_high_value_confirm")),
-                                context_updates={"pending_confirmation_id": prev_res["confirmation_id"]},
+                                context_updates={
+                        "pending_confirmation_id": prev_res["confirmation_id"],
+                        "pending_second_confirmation_id": prev_res.get("second_confirmation_id"),
+                    },
                             )
                 return AgentTurnResult(
                     response_text=f"Removed **{rem_target['name']}** from your cart.",
@@ -638,6 +652,7 @@ class MockDeterministicProvider(AIProvider):
             requires_high_value_confirm=requires_hv,
             context_updates={
                 "pending_confirmation_id": prev_res["confirmation_id"],
+                "pending_second_confirmation_id": prev_res.get("second_confirmation_id"),
                 "last_restaurant_id": chosen_rest["id"],
                 "last_cuisine": chosen_rest["cuisine"],
                 "last_dish_id": chosen_dish["id"],

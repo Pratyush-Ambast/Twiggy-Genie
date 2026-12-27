@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 from collections import defaultdict
 from datetime import timedelta
 from typing import Any
@@ -76,7 +77,13 @@ class OrderEventHub:
 order_event_hub = OrderEventHub()
 
 
-def _format_summary(cart_data: dict[str, Any], confirmation_id: str, expires_at_iso: str, requires_hv: bool) -> str:
+def _format_summary(
+    cart_data: dict[str, Any],
+    confirmation_id: str,
+    expires_at_iso: str,
+    requires_hv: bool,
+    second_confirmation_id: str | None = None,
+) -> str:
     rest = cart_data["restaurant"]
     lines = [f"Order Preview from {rest['name']} ({rest['city']})"]
     for item in cart_data["items"]:
@@ -94,7 +101,8 @@ def _format_summary(cart_data: dict[str, Any], confirmation_id: str, expires_at_
     lines.append(f"Deliver to: {cart_data['delivery_address']['address_line']}")
     if requires_hv:
         lines.append(
-            f"HIGH-VALUE CONFIRMATION REQUIRED: Total exceeds ₹{HIGH_VALUE_ORDER_THRESHOLD_INR:.0f}. Explicit secondary confirmation is required."
+            f"HIGH-VALUE CONFIRMATION REQUIRED: Total exceeds ₹{HIGH_VALUE_ORDER_THRESHOLD_INR:.0f}. "
+            f"Single-use second_confirmation_id: {second_confirmation_id}"
         )
     lines.append(f"Confirmation ID: {confirmation_id} (expires {expires_at_iso})")
     return "\n".join(lines)
@@ -138,6 +146,7 @@ def preview_order(
     now = utcnow()
     expires_at = now + timedelta(seconds=settings.CONFIRMATION_TTL_SECONDS)
     conf_id = generate_confirmation_id()
+    second_conf_id = f"cnf2_{secrets.token_hex(16)}" if requires_hv else None
 
     confirmation = OrderConfirmation(
         confirmation_id=conf_id,
@@ -149,6 +158,8 @@ def preview_order(
             "cart": cart_data,
             "notes": notes,
             "budget_check": budget_check,
+            "second_confirmation_id": second_conf_id,
+            "second_confirmation_consumed": False,
         },
         expected_total=cart_data["total_amount"],
         requires_high_value_confirm=requires_hv,
@@ -157,9 +168,10 @@ def preview_order(
     db.add(confirmation)
     db.commit()
 
-    summary = _format_summary(cart_data, conf_id, expires_at.isoformat(), requires_hv)
+    summary = _format_summary(cart_data, conf_id, expires_at.isoformat(), requires_hv, second_conf_id)
     return {
         "confirmation_id": conf_id,
+        "second_confirmation_id": second_conf_id,
         "expires_at": expires_at.isoformat(),
         "ttl_seconds": settings.CONFIRMATION_TTL_SECONDS,
         "requires_high_value_confirm": requires_hv,
@@ -244,6 +256,7 @@ def place_order(
     profile: UserProfile,
     confirmation_id: str,
     confirm_high_value: bool = False,
+    second_confirmation_id: str | None = None,
     idempotency_key: str | None = None,
     notes: str = "",
 ) -> dict[str, Any]:
@@ -281,12 +294,22 @@ def place_order(
     if expires_at and now > expires_at:
         raise ConflictError("Confirmation ID has expired. Call preview_order again.", code="CONFIRMATION_EXPIRED")
 
-    if bool(conf.requires_high_value_confirm) and not confirm_high_value:
-        raise GuardrailError(
-            f"Order exceeds ₹{HIGH_VALUE_ORDER_THRESHOLD_INR:.0f}. Pass confirm_high_value=true after explicit user approval.",
-            code="HIGH_VALUE_CONFIRMATION_REQUIRED",
-            details={"expected_total": float(conf.expected_total), "threshold": HIGH_VALUE_ORDER_THRESHOLD_INR},
-        )
+    if bool(conf.requires_high_value_confirm):
+        snap = dict(conf.snapshot_json or {}) if isinstance(conf.snapshot_json, dict) else {}
+        expected_second = snap.get("second_confirmation_id")
+        already_used = bool(snap.get("second_confirmation_consumed"))
+        if not second_confirmation_id:
+            raise GuardrailError(
+                f"Order exceeds ₹{HIGH_VALUE_ORDER_THRESHOLD_INR:.0f}. Pass the server-issued single-use second_confirmation_id from preview_order (confirm_high_value boolean alone is not accepted).",
+                code="HIGH_VALUE_CONFIRMATION_REQUIRED",
+                details={"expected_total": float(conf.expected_total), "threshold": HIGH_VALUE_ORDER_THRESHOLD_INR, "requires_second_token": True},
+            )
+        if not expected_second or already_used or not secrets.compare_digest(str(second_confirmation_id), str(expected_second)):
+            raise GuardrailError(
+                "Invalid or already-consumed second_confirmation_id for high-value order.",
+                code="INVALID_SECOND_CONFIRMATION",
+                details={"expected_total": float(conf.expected_total), "threshold": HIGH_VALUE_ORDER_THRESHOLD_INR},
+            )
 
     # Re-validate live cart state against confirmation snapshot
     cart = get_or_create_cart(db, user_id)
@@ -323,6 +346,9 @@ def place_order(
         dish_map[dish.id] = dish
 
     # Atomic conditional UPDATE to guarantee single-use even under concurrent SQLite/Postgres requests
+    updated_snap = dict(conf.snapshot_json or {}) if isinstance(conf.snapshot_json, dict) else {}
+    if bool(conf.requires_high_value_confirm):
+        updated_snap["second_confirmation_consumed"] = True
     res = db.execute(
         update(OrderConfirmation)
         .where(
@@ -330,7 +356,7 @@ def place_order(
             OrderConfirmation.user_id == user_id,
             OrderConfirmation.consumed_at.is_(None),
         )
-        .values(consumed_at=now)
+        .values(consumed_at=now, snapshot_json=updated_snap)
     )
     if res.rowcount != 1:
         db.rollback()

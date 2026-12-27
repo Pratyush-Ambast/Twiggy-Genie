@@ -237,17 +237,29 @@ def test_confirmation_replay_expiry_tamper_and_cross_user_isolation(client):
 
 def test_high_value_order_requires_double_confirmation(client):
     h = _eval_headers(client, diet="veg", budget=5000)
-    dish_id, _, price = _find_dish(lambda d: d.veg_type == "veg" and not d.allergens and d.price >= 250)
+    dish_id, _, price = _find_dish(lambda d: d.veg_type == "veg" and not d.allergens and d.price >= 250 and d.restaurant.city == "Bengaluru")
     qty = int(2200 // price) + 1
     assert client.post("/api/cart/items", headers=h, json={"dish_id": dish_id, "quantity": qty}).status_code == 200
     prev = client.post("/api/orders/preview", headers=h, json={}).json()
     assert prev["requires_high_value_confirm"] is True
-    # Blocked without confirm_high_value=True
-    blocked = client.post("/api/orders", headers=h, json={"confirmation_id": prev["confirmation_id"], "confirm_high_value": False})
+    assert prev["second_confirmation_id"].startswith("cnf2_")
+
+    # Blocked without second_confirmation_id (even if confirm_high_value=True boolean is sent alone!)
+    blocked = client.post("/api/orders", headers=h, json={"confirmation_id": prev["confirmation_id"], "confirm_high_value": True})
     assert blocked.status_code == 422
     assert blocked.json()["error"] == "HIGH_VALUE_CONFIRMATION_REQUIRED"
-    # Succeeds with explicit flag
-    ok = client.post("/api/orders", headers=h, json={"confirmation_id": prev["confirmation_id"], "confirm_high_value": True})
+
+    # Blocked with bogus second_confirmation_id
+    bad_tok = client.post("/api/orders", headers=h, json={"confirmation_id": prev["confirmation_id"], "second_confirmation_id": "cnf2_wrong"})
+    assert bad_tok.status_code == 422
+    assert bad_tok.json()["error"] == "INVALID_SECOND_CONFIRMATION"
+
+    # Succeeds with server-issued single-use second_confirmation_id
+    ok = client.post(
+        "/api/orders",
+        headers=h,
+        json={"confirmation_id": prev["confirmation_id"], "confirm_high_value": True, "second_confirmation_id": prev["second_confirmation_id"]},
+    )
     assert ok.status_code == 200
 
 
@@ -441,3 +453,30 @@ def test_evals_latest_returns_real_metrics(client):
     assert body["run"]["total_intents"] >= 25
     assert "allergen_violations" in body["run"]
     assert "avg_mcp_calls" in body["run"]
+    # Verify Intent #05 failure reason reconciles both static eval and Pune biryani dataset reality
+    i5 = next((x for x in body["results"] if str(x["intent_id"]) in {"5", "05"}), None)
+    if i5 and not i5["passed"]:
+        assert "0 biryani dishes in pune" in i5["failure_reason"].lower()
+
+
+def test_adjective_dish_query_and_veg_only_mcp_search(client):
+    h = _eval_headers(client, diet="veg", allergens=[], city="Bengaluru", budget=500)
+    # Passing literal dish_query="spicy" auto-converts to min_spice >= 3 instead of returning 0 matches
+    r = client.get("/api/restaurants?city=Bengaluru&open_only=true&dish_query=spicy&veg_only=true", headers=h)
+    assert r.status_code == 200
+    assert r.json()["count"] > 0
+
+    # MCP search_restaurants accepts veg_only=true without INVALID_ARGUMENTS
+    r_mcp = client.post(
+        "/mcp",
+        headers={**h, "Accept": "application/json, text/event-stream"},
+        json={
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": "search_restaurants", "arguments": {"city": "Bengaluru", "dish_query": "spicy", "veg_only": True}},
+        },
+    )
+    assert r_mcp.status_code == 200
+    assert r_mcp.json()["result"].get("isError") is not True
+    assert r_mcp.json()["result"]["structuredContent"]["count"] > 0

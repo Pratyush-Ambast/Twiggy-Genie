@@ -31,6 +31,27 @@ interface GenieChatViewProps {
   onTrackOrder: (orderId: string) => void;
 }
 
+const CRAVING_CARDS = [
+  { emoji: "🌶️", title: "Spicy Veg", sub: "Under ₹300 • Fast", gradient: "from-orange-500 to-red-500", prompt: "Order something spicy veg under ₹300 that arrives in 30 minutes, no peanuts" },
+  { emoji: "🌿", title: "Jain Specials", sub: "100% Jain-verified", gradient: "from-emerald-500 to-teal-500", prompt: "Suggest something Jain-friendly and mild" },
+  { emoji: "🍲", title: "Biryani Feast", sub: "Aromatic dum pots", gradient: "from-amber-500 to-orange-600", prompt: "Show top rated biryani options in my city" },
+  { emoji: "🍰", title: "Sweet Cravings", sub: "Desserts & treats", gradient: "from-pink-500 to-rose-500", prompt: "Find a top-rated dessert under ₹250" },
+];
+
+/** Prevent brief raw `**` Markdown flashes while SSE tokens stream in incrementally. */
+function sanitizeStreamingMarkdown(text: string, isStreaming?: boolean): string {
+  if (!isStreaming) return text;
+  const boldMarkers = (text.match(/\*\*/g) || []).length;
+  let safe = text;
+  if (boldMarkers % 2 === 1) {
+    safe = safe.replace(/\*\*([^*]*)$/, "$1");
+  }
+  if (safe.endsWith("*")) {
+    safe = safe.slice(0, -1);
+  }
+  return safe;
+}
+
 const QUICK_PROMPTS = [
   "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts",
   "₹300 ke andar kuch spicy veg order karo",
@@ -90,7 +111,7 @@ function PreviewConfirmCard({
 }: {
   preview: OrderPreview;
   busy: boolean;
-  onConfirm: (confirmationId: string, highValue: boolean) => void;
+  onConfirm: (confirmationId: string, highValue: boolean, secondConfirmationId?: string | null) => void;
 }) {
   const [hvCheck, setHvCheck] = useState(false);
   return (
@@ -129,13 +150,18 @@ function PreviewConfirmCard({
           <span>
             <strong className="inline-flex items-center gap-1"><AlertTriangle className="w-3.5 h-3.5" /> Over ₹2,000:</strong>{" "}
             I explicitly confirm placing this high-value order of ₹{preview.cart.total_amount.toFixed(2)}.
+            {preview.second_confirmation_id && (
+              <span className="block font-mono text-[10px] text-amber-700 mt-0.5">
+                Single-use 2nd token: {preview.second_confirmation_id}
+              </span>
+            )}
           </span>
         </label>
       )}
 
       <button
         disabled={busy || (preview.requires_high_value_confirm && !hvCheck)}
-        onClick={() => onConfirm(preview.confirmation_id, hvCheck)}
+        onClick={() => onConfirm(preview.confirmation_id, hvCheck, preview.second_confirmation_id)}
         className="w-full py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 disabled:bg-zinc-300 text-white text-sm font-semibold transition"
       >
         {busy ? "Confirming..." : `Confirm & Place Order • ₹${preview.cart.total_amount.toFixed(2)}`}
@@ -204,7 +230,7 @@ export function GenieChatView({ token, user, weather, timeLabel, onCartUpdate, o
 
   const sendMessage = async (
     text: string,
-    opts: { confirm?: boolean; confirmHighValue?: boolean; confirmationId?: string; source?: "text" | "voice" } = {}
+    opts: { confirm?: boolean; confirmHighValue?: boolean; confirmationId?: string; secondConfirmationId?: string | null; source?: "text" | "voice" } = {}
   ) => {
     const trimmed = text.trim();
     if (!trimmed || sending || !token) return;
@@ -228,6 +254,7 @@ export function GenieChatView({ token, user, weather, timeLabel, onCartUpdate, o
         confirm_order: Boolean(opts.confirm),
         confirm_high_value: Boolean(opts.confirmHighValue),
         confirmation_id: opts.confirmationId,
+        second_confirmation_id: opts.secondConfirmationId || undefined,
       },
       token,
       {
@@ -316,6 +343,22 @@ export function GenieChatView({ token, user, weather, timeLabel, onCartUpdate, o
 
       {/* Chat Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+        {messages.length === 1 && messages[0].id === "welcome" && (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-1">
+            {CRAVING_CARDS.map((card) => (
+              <button
+                key={card.title}
+                disabled={sending}
+                onClick={() => sendMessage(card.prompt)}
+                className={`group relative overflow-hidden rounded-2xl bg-gradient-to-br ${card.gradient} p-3.5 text-left text-white shadow-card hover:shadow-lg hover:-translate-y-0.5 transition-all`}
+              >
+                <span className="text-2xl block mb-1.5 transition-transform group-hover:scale-110 origin-left">{card.emoji}</span>
+                <p className="font-bold text-xs leading-tight">{card.title}</p>
+                <p className="text-[10px] text-white/85 mt-0.5">{card.sub}</p>
+              </button>
+            ))}
+          </div>
+        )}
         {messages.map((msg) => (
           <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
             <div
@@ -329,7 +372,7 @@ export function GenieChatView({ token, user, weather, timeLabel, onCartUpdate, o
               {msg.role === "assistant" ? (
                 <div className="leading-relaxed space-y-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:bg-zinc-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded [&_code]:text-xs [&_strong]:font-semibold">
                   {msg.content ? (
-                    <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    <ReactMarkdown>{sanitizeStreamingMarkdown(msg.content, msg.streaming)}</ReactMarkdown>
                   ) : msg.streaming ? (
                     <span>Thinking &amp; checking safe MCP tools…</span>
                   ) : null}
@@ -341,11 +384,12 @@ export function GenieChatView({ token, user, weather, timeLabel, onCartUpdate, o
                 <PreviewConfirmCard
                   preview={msg.preview}
                   busy={sending}
-                  onConfirm={(cid, hv) =>
+                  onConfirm={(cid, hv, scid) =>
                     sendMessage(hv ? "Confirm high value order" : "Confirm order", {
                       confirm: true,
                       confirmHighValue: hv,
                       confirmationId: cid,
+                      secondConfirmationId: scid,
                     })
                   }
                 />

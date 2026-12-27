@@ -121,6 +121,7 @@ export interface ToolTrace {
 
 export interface OrderPreview {
   confirmation_id: string;
+  second_confirmation_id?: string | null;
   expires_at: string;
   requires_high_value_confirm: boolean;
   summary: string;

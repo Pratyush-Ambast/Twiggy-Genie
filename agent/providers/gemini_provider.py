@@ -41,8 +41,8 @@ def _build_tool_declarations():
             types.FunctionDeclaration(
                 name="search_restaurants",
                 description=(
-                    "Search open Twiggy restaurants. ALWAYS pass dish_query, min_spice, max_eta, and max_dish_price "
-                    "when specified so matching profile-safe dishes are returned directly in one call without scanning menus."
+                    "Search open Twiggy restaurants. NEVER pass 'spicy'/'mild'/'veg'/'jain' as dish_query — use min_spice=3, "
+                    "veg_only=true, or jain_only=true instead! Pass dish_query only for real dish names (e.g. 'biryani', 'dosa')."
                 ),
                 parameters=types.Schema(
                     type=types.Type.OBJECT,
@@ -54,6 +54,8 @@ def _build_tool_declarations():
                         "max_dish_price": types.Schema(type=types.Type.NUMBER),
                         "min_spice": types.Schema(type=types.Type.INTEGER),
                         "max_eta": types.Schema(type=types.Type.INTEGER),
+                        "veg_only": types.Schema(type=types.Type.BOOLEAN),
+                        "jain_only": types.Schema(type=types.Type.BOOLEAN),
                         "min_rating": types.Schema(type=types.Type.NUMBER),
                         "max_price_band": types.Schema(type=types.Type.INTEGER),
                         "open_only": types.Schema(type=types.Type.BOOLEAN),
@@ -96,7 +98,7 @@ def _build_tool_declarations():
             ),
             types.FunctionDeclaration(
                 name="update_cart_item",
-                description="Update the quantity of an existing cart item (e.g. 'make it two' -> set quantity=2; quantity=0 removes).",
+                description="Update quantity of an item ALREADY in the cart (always check view_cart first; never guess dish_id like D0001). quantity=0 removes.",
                 parameters=types.Schema(
                     type=types.Type.OBJECT,
                     properties={
@@ -136,12 +138,13 @@ def _build_tool_declarations():
             ),
             types.FunctionDeclaration(
                 name="place_order",
-                description="Place the order ONLY after explicit user confirmation using confirmation_id from preview_order.",
+                description="Place the order ONLY after explicit user confirmation using confirmation_id (and single-use second_confirmation_id if total > ₹2000) from preview_order.",
                 parameters=types.Schema(
                     type=types.Type.OBJECT,
                     properties={
                         "confirmation_id": types.Schema(type=types.Type.STRING),
                         "confirm_high_value": types.Schema(type=types.Type.BOOLEAN),
+                        "second_confirmation_id": types.Schema(type=types.Type.STRING),
                     },
                     required=["confirmation_id"],
                 ),
@@ -273,6 +276,7 @@ class GeminiProvider(AIProvider):
         explicit_confirm: bool = False,
         explicit_confirm_high_value: bool = False,
         confirmation_id: str | None = None,
+        second_confirmation_id: str | None = None,
     ) -> AgentTurnResult:
         from google import genai
         from google.genai import types
@@ -394,6 +398,9 @@ class GeminiProvider(AIProvider):
                     else:
                         if not explicit_confirm_high_value:
                             raw_args["confirm_high_value"] = False
+                            raw_args.pop("second_confirmation_id", None)
+                        elif second_confirmation_id:
+                            raw_args["second_confirmation_id"] = second_confirmation_id
                         res = executor.call(fc.name, **raw_args)
                 else:
                     seen_calls.add(call_key)
@@ -473,8 +480,10 @@ class GeminiProvider(AIProvider):
         ctx_updates: dict[str, Any] = {}
         if preview_out and not order_out:
             ctx_updates["pending_confirmation_id"] = preview_out["confirmation_id"]
+            ctx_updates["pending_second_confirmation_id"] = preview_out.get("second_confirmation_id")
         if order_out:
             ctx_updates["pending_confirmation_id"] = None
+            ctx_updates["pending_second_confirmation_id"] = None
             ctx_updates["last_order_id"] = order_out["id"]
 
         return AgentTurnResult(

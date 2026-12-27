@@ -48,5 +48,6 @@ class AIProvider(ABC):
         explicit_confirm: bool = False,
         explicit_confirm_high_value: bool = False,
         confirmation_id: str | None = None,
+        second_confirmation_id: str | None = None,
     ) -> AgentTurnResult:
         raise NotImplementedError

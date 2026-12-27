@@ -120,6 +120,7 @@ class PreviewOrderRequest(BaseModel):
 class PlaceOrderRequest(BaseModel):
     confirmation_id: str = Field(..., min_length=10, max_length=120)
     confirm_high_value: bool = False
+    second_confirmation_id: str | None = Field(default=None, max_length=120)
     idempotency_key: str | None = Field(default=None, max_length=120)
     notes: str = ""
 
@@ -171,6 +172,7 @@ class AgentChatRequest(BaseModel):
     conversation_id: str | None = None
     source: Literal["text", "voice"] = "text"
     confirmation_id: str | None = None
+    second_confirmation_id: str | None = None
     confirm_order: bool = False
     confirm_high_value: bool = False
     metadata: dict[str, Any] = Field(default_factory=dict)

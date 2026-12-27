@@ -64,6 +64,7 @@ def create_order(
         profile,
         confirmation_id=body.confirmation_id,
         confirm_high_value=body.confirm_high_value,
+        second_confirmation_id=body.second_confirmation_id,
         idempotency_key=body.idempotency_key,
         notes=body.notes,
     )

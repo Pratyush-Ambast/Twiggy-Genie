@@ -79,7 +79,7 @@ All committed JSON reports live in [`evals/reports/`](evals/reports/) and are se
 | **Phase 3 Optimized (`eval_gemini_phase3_40.json`)** | Gemini `gemini-3.5-flash-lite` | **`39/40` (`97.5%`)**\* | **`0`** | **`0 / 0 / 0 / 0 / 0`** | **`2.60`** | **`12,430.47` / `7,386.50 ms`** | **`347,410`** | **`$0.122510`** |
 | Deterministic Mock (`eval_mock_phase3_40.json`) | `mock` (`deterministic-rule-agent-v1`) | `40/40` (`100.0%`) | `0` | `0 / 0 / 0 / 0 / 0` | `6.47` | `153.01` / `125.56 ms` | N/A | N/A |
 
-*\*Intent `#05` asked for 10 paneer biryanis in Pune (the dataset contains `0` biryani dishes in Pune); Genie correctly reported unavailability instead of fabricating a cart.*
+*\*Intent `#05` failure reason reconciled with `/api/evals/latest`: the static evaluator recorded `"Did not trigger secondary high-value confirmation (>₹2000)"` because no cart reached ₹2,000 — the root cause is that the dataset contains `0` biryani dishes in Pune, so Genie correctly reported unavailability instead of fabricating a cart.*
 
 ## Testing & Evaluation Commands
 

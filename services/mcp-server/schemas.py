@@ -41,6 +41,7 @@ class PreviewOrderOutput(_FlexibleModel):
     ok: bool = True
     tool: str = "preview_order"
     confirmation_id: str = ""
+    second_confirmation_id: str | None = None
     expires_at: str = ""
     ttl_seconds: int = 600
     requires_high_value_confirm: bool = False
